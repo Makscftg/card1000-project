@@ -1,0 +1,17 @@
+{
+  "name": "@thousand/game-engine",
+  "version": "1.0.0",
+  "description": "Core game logic for Thousand card game",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "typescript": "^5.3.3",
+    "vitest": "^1.2.0"
+  }
+}

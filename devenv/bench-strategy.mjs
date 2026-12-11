@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+/**
+ * Стенд стратегии «Тысячи»: играет партии без браузера и сравнивает варианты.
+ *
+ * Примеры:
+ *   node bench-strategy.mjs                 # 30 партий: sim(32) vs эвристика
+ *   GAMES=50 ROLLOUTS=48 node bench-strategy.mjs
+ *   MODE=all node bench-strategy.mjs        # добавить случайного игрока
+ *
+ * Метрики по каждому месту: победы, средний счёт, доля выполненных заказов,
+ * объявленных браков и собранных бонусов брака.
+ */
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+
+const E = require('../game-engine/dist/game-engine.js');
+const S = require('../game-engine/dist/strategy.js');
+
+const GAMES = Number(process.env.GAMES || 30);
+const ROLLOUTS = Number(process.env.ROLLOUTS || 32);
+const MODE = process.env.MODE || 'sim-vs-heuristic';
+const SEED = Number(process.env.SEED || 1);
+
+// Детерминированный ГПСЧ, чтобы прогоны были воспроизводимы.
+let seed = SEED >>> 0;
+function rng() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+const SUITS = ['hearts', 'diamonds', 'clubs', 'spades'];
+const RANKS = ['9', 'J', 'Q', 'K', '10', 'A'];
+const VALUE = { '9': 0, 'J': 2, 'Q': 3, 'K': 4, '10': 10, 'A': 11 };
+
+function makeDeck() {
+  const deck = [];
+  for (const suit of SUITS) for (const rank of RANKS) deck.push({ suit, rank, value: VALUE[rank] });
+  return deck;
+}
+
+function randomLegalCard(state, player) {
+  const valid = require('../game-engine/dist/trick.js').getValidCards(
+    player.hand, state.currentTrick, state.trumpSuit
+  );
+  return valid[Math.floor(rng() * valid.length)] || null;
+}
+
+const STRATEGIES = {
+  sim: {
+    label: `sim(${ROLLOUTS})`,
+    bid: (s, p) => S.chooseBid(s, p),
+    card: (s, p) => S.chooseCard(s, p, ROLLOUTS),
+    discard: (s, p) => S.chooseDiscard(p.hand, s.trumpSuit, 2),
+    marriage: (s, p) => S.chooseMarriage(s, p),
+  },
+  heuristic: {
+    label: 'эвристика',
+    bid: (s, p) => S.chooseBid(s, p),
+    card: (s, p) => S.chooseCard(s, p, 0),
+    discard: (s, p) => S.chooseDiscard(p.hand, s.trumpSuit, 2),
+    marriage: (s, p) => S.chooseMarriage(s, p),
+  },
+  random: {
+    label: 'случайный',
+    bid: (s, p) => (s.bid === 0 ? 100 : (rng() < 0.5 ? null : s.bid + 5)),
+    card: (s, p) => randomLegalCard(s, p),
+    discard: (s, p) => p.hand.slice(0, 2),
+    marriage: () => null,
+  },
+};
+
+const LAYOUTS = {
+  'sim-vs-heuristic': ['sim', 'heuristic', 'heuristic'],
+  'all': ['sim', 'heuristic', 'random'],
+};
+
+if (process.env.LAYOUT) LAYOUTS.custom = process.env.LAYOUT.split(',');
+const layout = LAYOUTS[MODE] || LAYOUTS['sim-vs-heuristic'];
+
+const stats = {};
+for (const name of new Set(layout)) {
+  stats[name] = { games: 0, wins: 0, scoreSum: 0, bids: 0, bidsMade: 0, marriages: 0, bonuses: 0 };
+}
+
+function playGame(seats) {
+  const players = seats.map((name, i) => ({ id: `p${i + 1}`, nickname: `${name}#${i + 1}` }));
+  let s = E.createGameState(`bench_${Math.random().toString(36).slice(2, 9)}`, players, {
+    dealerOpensAt100: true,
+    limitBidToMarriages: true,
+    writeOffEnabled: false,
+    goldenKonEnabled: false,
+    barrelEnabled: true,
+    redealFourNines: true,
+    redealLowHand: true,
+    redealTalonUnder5: true,
+  });
+  s = E.startGame(s);
+
+  const realLog = console.log;
+  console.log = () => {};
+
+  const countedTricks = new WeakSet();
+  let guard = 0;
+  while (s.status !== 'finished' && guard++ < 20000) {
+    const cur = s.players[s.currentPlayerIndex];
+    const seatIdx = s.players.findIndex((p) => p.id === cur.id);
+    const strat = STRATEGIES[seats[seatIdx]];
+    const st = stats[seats[seatIdx]];
+
+    try {
+      if (s.phase === 'bidding') {
+        const bid = strat.bid(s, cur);
+        if (bid === null) s = E.passBid(s, cur.id);
+        else { st.bids++; s = E.placeBid(s, cur.id, bid); }
+      } else if (s.phase === 'talon_open') {
+        s = E.takeTalon(s, s.bidderId);
+      } else if (s.phase === 'give_cards') {
+        if (E.canRequestTalonRedeal(s, s.bidderId)) { s = E.requestTalonRedeal(s, s.bidderId); continue; }
+        const bidder = s.players.find((p) => p.id === s.bidderId);
+        const bIdx = s.players.findIndex((p) => p.id === bidder.id);
+        const cards = STRATEGIES[seats[bIdx]].discard(s, bidder);
+        const targets = s.players.filter((p) => p.id !== bidder.id).map((p) => p.id);
+        s = E.giveCards(s, bidder.id, cards, targets);
+      } else if (s.phase === 'declare_final_bid') {
+        const bIdx = s.players.findIndex((p) => p.id === s.bidderId);
+        s = E.declareFinalBid(s, s.bidderId, Math.max(s.bid, 100));
+      } else if (s.phase === 'trick_playing') {
+        const suit = strat.marriage(s, cur);
+        if (suit) { st.marriages++; s = E.declareMarriage(s, cur.id, suit); }
+        const card = strat.card(s, s.players[s.currentPlayerIndex]);
+        if (!card) break;
+        s = E.playCard(s, s.players[s.currentPlayerIndex].id, card);
+        // Бонус брака считаем один раз на взятку.
+        const lastTrick = s.tricks && s.tricks[s.tricks.length - 1];
+        if (lastTrick && !countedTricks.has(lastTrick)) {
+          countedTricks.add(lastTrick);
+          if (lastTrick.marriageBonusOwnerId && lastTrick.marriagePoints > 0) {
+            const ownerIdx = s.players.findIndex((p) => p.id === lastTrick.marriageBonusOwnerId);
+            const ownerName = seats[ownerIdx];
+            if (stats[ownerName]) stats[ownerName].bonuses++;
+          }
+        }
+      } else if (s.phase === 'round_finished') {
+        break;
+      } else {
+        break;
+      }
+
+      // Засчитываем выполненный заказ в момент подсчёта.
+      const scored = s.logs && s.logs.find((l) => l.action === 'SCORE_ROUND' && l.data && l.data.bidMade !== undefined);
+      if (scored && !scored.__counted) {
+        scored.__counted = true;
+        const bidder = s.players.find((p) => p.id === s.bidderId);
+        const bIdx = s.players.findIndex((p) => p.id === s.bidderId);
+        const st2 = stats[seats[bIdx]];
+        if (st2) { if (scored.data.bidMade) st2.bidsMade++; }
+      }
+    } catch (e) {
+      realLog('ошибка хода:', e.message);
+      break;
+    }
+  }
+
+  console.log = realLog;
+
+  const winner = s.players.reduce((a, b) => (b.score > a.score ? b : a));
+  s.players.forEach((p, i) => {
+    const name = seats[i];
+    const st = stats[name];
+    st.games++;
+    st.scoreSum += p.score;
+    if (p.id === winner.id) st.wins++;
+  });
+  return s;
+}
+
+const started = Date.now();
+for (let g = 0; g < GAMES; g++) {
+  // Ротация мест, чтобы стратегии не зависели от позиции.
+  const shift = g % layout.length;
+  const seats = layout.map((_, i) => layout[(i + shift) % layout.length]);
+  playGame(seats);
+  if ((g + 1) % 10 === 0) {
+    process.stdout.write(`  партий: ${g + 1}/${GAMES}\r`);
+  }
+}
+
+console.log(`\nСтенд: ${GAMES} партий, ${Math.round((Date.now() - started) / 1000)} с\n`);
+console.log('стратегия'.padEnd(16), 'побед'.padStart(7), 'ср.счёт'.padStart(9), 'заказы'.padStart(9), 'браки'.padStart(7), 'бонусы'.padStart(7));
+for (const [name, st] of Object.entries(stats)) {
+  const winRate = st.games ? (100 * st.wins / st.games).toFixed(1) : '0';
+  const avg = st.games ? Math.round(st.scoreSum / st.games) : 0;
+  const bidRate = st.bids ? `${Math.round(100 * st.bidsMade / st.bids)}%` : '—';
+  console.log(
+    STRATEGIES[name].label.padEnd(16),
+    `${winRate}%`.padStart(7),
+    String(avg).padStart(9),
+    bidRate.padStart(9),
+    String(st.marriages).padStart(7),
+    String(st.bonuses).padStart(7)
+  );
+}

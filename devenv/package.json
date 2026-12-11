@@ -1,0 +1,11 @@
+{
+  "name": "card1000-devenv",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Локальный запуск игры «Тысяча» (card1000) без системного PostgreSQL",
+  "type": "module",
+  "dependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "selenium-webdriver": "^4.25.0"
+  }
+}

@@ -1,0 +1,47 @@
+node_modules/
+dist/
+*.log
+.env
+.DS_Store
+*.tgz
+.vscode/
+.idea/
+
+# Frontend
+frontend/dist/
+frontend/node_modules/
+
+# Backend
+backend/dist/
+backend/node_modules/
+backend/.env
+
+# Game Engine
+game-engine/dist/
+game-engine/node_modules/
+
+# Database
+*.db
+prisma/migrations/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Generated files accidentally committed earlier
+backend/tsconfig.tsbuildinfo
+game-engine/src/*.js
+game-engine/src/*.js.map
+game-engine/src/*.d.ts
+game-engine/src/*.backup
+game-engine/src/__tests__/*.bak
+
+# Local development artifacts (not part of the game)
+devenv/prototype-table/
+devenv/play-rounds.mjs
+devenv/play-session.mjs
+devenv/scenarios.md
+devenv/NEXT-SESSION.md
+issues/
+mcp-play-12/

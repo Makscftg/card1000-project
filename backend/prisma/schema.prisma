@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          String       @id @default(cuid())
+  email       String?      @unique
+  nickname    String       @unique
+  password    String
+  avatar      String?
+  score       Int          @default(0)
+  gamesPlayed Int          @default(0)
+  gamesWon    Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  gamePlayers GamePlayer[]
+}
+
+model Game {
+  id           String       @id @default(cuid())
+  status       String
+  currentRound Int          @default(1)
+  rules        Json?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  logs         GameLog[]
+  players      GamePlayer[]
+  rounds       GameRound[]
+}
+
+model GamePlayer {
+  id         String  @id @default(cuid())
+  gameId     String
+  userId     String
+  seatIndex  Int
+  score      Int     @default(0)
+  hand       Json?
+  tricksWon  Int     @default(0)
+  isOnBarrel Boolean @default(false)
+  bolts      Int     @default(0)
+  game       Game    @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user       User    @relation(fields: [userId], references: [id])
+
+  @@unique([gameId, userId])
+}
+
+model GameRound {
+  id          String   @id @default(cuid())
+  gameId      String
+  roundNumber Int
+  bid         Int?
+  bidderId    String?
+  trumpSuit   String?
+  talon       Json?
+  tricks      Json?
+  scores      Json?
+  status      String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  game        Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+}
+
+model GameLog {
+  id          String   @id @default(cuid())
+  gameId      String
+  roundId     String?
+  timestamp   DateTime
+  playerId    String?
+  action      String
+  data        Json?
+  state       Json?    // Full game state snapshot
+  description String?
+  game        Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@index([gameId, timestamp])
+}
