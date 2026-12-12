@@ -1,4 +1,5 @@
 import { IsString, IsEmail, MinLength, IsOptional } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class RegisterDto {
@@ -8,6 +9,9 @@ export class RegisterDto {
   nickname: string;
 
   @ApiProperty({ required: false })
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.trim() === '' ? undefined : value,
+  )
   @IsOptional()
   @IsEmail()
   email?: string;

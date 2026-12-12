@@ -26,7 +26,7 @@ export default function RegisterPage() {
     try {
       await axios.post('/api/auth/register', {
         nickname,
-        email,
+        email: email.trim() || undefined,
         password,
       })
 
