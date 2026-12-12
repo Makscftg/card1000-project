@@ -38,8 +38,10 @@ thousand-game/
 │   │   ├── types.ts
 │   │   ├── deck.ts
 │   │   ├── trick.ts
-│   │   ├── game-engine.ts
-│   │   └── __tests__/
+│   │   ├── strategy.ts
+│   │   ├── simulation.ts
+│   │   ├── bid-simulation.ts
+│   │   └── game-engine.ts
 │   ├── package.json
 │   └── tsconfig.json
 ├── backend/              # NestJS сервер
@@ -65,9 +67,27 @@ thousand-game/
 ## Установка и запуск
 
 ### Предварительные требования
-- Node.js 18+
-- PostgreSQL
+- Node.js 18+ и npm
+- PostgreSQL (для ручного запуска; в готовом dev-окружении он не нужен)
 - Docker (опционально)
+- Firefox + geckodriver (только для автоматического прогона `devenv/play.sh`)
+
+### Быстрый старт (готовое локальное окружение)
+
+В репозитории есть каталог `devenv` — он поднимает всё необходимое без
+системного PostgreSQL (используется встроенный PostgreSQL на порту 5433):
+
+```bash
+cd devenv
+chmod +x *.sh   # если скрипты потеряли бит исполнения
+./setup.sh      # один раз: зависимости, сборка, миграции
+./start.sh      # PostgreSQL + backend + frontend
+```
+
+Игра: http://localhost:3000. Остановка: `cd devenv && ./stop.sh`.
+Автоматическая полная партия с ботами и скриншотами: `cd devenv && ./play.sh`.
+
+Подробности и решение типовых проблем — в [`devenv/README.md`](./devenv/README.md).
 
 ### Локальная разработка
 
@@ -75,14 +95,17 @@ thousand-game/
 
 ```bash
 # Game Engine
-cd game-engine && npm install
+(cd game-engine && npm install)
 
 # Backend
-cd backend && npm install
+(cd backend && npm install)
 
 # Frontend
-cd frontend && npm install
+(cd frontend && npm install)
 ```
+
+Скобки не дают смене каталога «накопиться» между командами при копировании
+блока целиком.
 
 2. **Настройка базы данных:**
 
@@ -98,10 +121,20 @@ cd backend
 npx prisma migrate dev --name init
 ```
 
+> **Важно (JWT).** `JwtModule.register()` читает `process.env.JWT_SECRET`
+> при импорте модулей — раньше, чем Nest загрузит `.env`. Поэтому при ручном
+> запуске экспортируйте секрет в оболочке (тем же значением, что в `.env`),
+> иначе регистрация/вход будут отдавать `401 Unauthorized`:
+> ```bash
+> export JWT_SECRET="your-super-secret-jwt-key"
+> ```
+> В готовом окружении `devenv/start.sh` делает это автоматически.
+
 3. **Запуск в режиме разработки:**
 
 ```bash
 # Terminal 1 - Backend
+export JWT_SECRET="your-super-secret-jwt-key"
 cd backend && npm run start:dev
 
 # Terminal 2 - Frontend
@@ -119,7 +152,7 @@ docker-compose up -d
 ## Основные функции
 
 - ✅ Полная реализация правил игры "Тысяча"
-- ✅ Поддержка 3 и 4 игроков
+- ✅ Поддержка 3 игроков (режим на 4 игроков в текущей версии не реализован)
 - ✅ Система торговли (биддинг)
 - ✅ Марьяжи (хвалёнки)
 - ✅ Бочка (880 очков)
@@ -166,13 +199,19 @@ docker-compose up -d
 
 ## Тестирование
 
-```bash
-# Game Engine тесты
-cd game-engine && npm run test
+В текущей версии репозитория нет файлов `*.spec.ts` / `*.test.ts`, поэтому
+команды `npm run test` в `game-engine` и `backend` завершаются с сообщением
+`No test files found` / `No tests found` и кодом 1. Для проверки изменений
+используйте сборку:
 
-# Backend тесты
-cd backend && npm run test
+```bash
+cd game-engine && npm run build
+cd backend && npm run build
+cd frontend && npx tsc --noEmit
 ```
+
+Проверка полной игры выполняется через `devenv/play.sh` (см. раздел
+«Быстрый старт»).
 
 ## Лицензия
 

@@ -6,7 +6,7 @@
 Поднимать так (без `| tail`, иначе обёртка висит):
 
 ```bash
-cd /home/user/opencode/card1000/devenv
+cd devenv
 ./start.sh > .run/start.log 2>&1
 ./status.sh
 ```

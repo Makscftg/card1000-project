@@ -15,7 +15,7 @@
 Предварительное условие для любого варианта — поднятый стек:
 
 ```bash
-cd /home/user/opencode/card1000/devenv
+cd devenv
 ./start.sh          # PostgreSQL 5433 + backend 3001 + frontend 3000
 ```
 
@@ -34,8 +34,9 @@ cd /home/user/opencode/card1000/devenv
 
 **Что делает `play.mjs` в режиме `bots`:**
 
-1. регистрирует нового игрока (email можно не заполнять — он необязателен,
-   скрипт всё равно подставляет `<ник>@example.com`);
+1. регистрирует нового игрока; `play.mjs` подставляет email
+   `<ник>@example.com` (пустой email теперь тоже допустим — backend
+   нормализует его в `undefined`);
 2. логинится и попадает в лобби;
 3. создаёт стол (**Create Game** → **Create**);
 4. на столе жмёт **Start Game** — бэкенд сам добавляет двух ботов;

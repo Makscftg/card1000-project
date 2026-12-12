@@ -41,7 +41,5 @@ game-engine/src/__tests__/*.bak
 devenv/prototype-table/
 devenv/play-rounds.mjs
 devenv/play-session.mjs
-devenv/scenarios.md
 devenv/NEXT-SESSION.md
-issues/
 mcp-play-12/

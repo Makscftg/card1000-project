@@ -5,12 +5,25 @@
 
 ## Быстрый старт
 
+Из корня репозитория (папки, где лежат `backend/`, `frontend/`, `devenv/`):
+
 ```bash
-cd /home/user/opencode/card1000/devenv
+cd devenv
+chmod +x *.sh  # нужно только если git потерял бит исполнения (см. ниже)
 ./setup.sh     # один раз: зависимости, сборка, миграции
 ./start.sh     # запуск postgres + backend + frontend
 ./play.sh      # (опционально) полная партия с ботами + скриншоты
 ```
+
+Если при запуске `./setup.sh` появляется `Permission denied`, выполните
+`chmod +x devenv/*.sh` из корня репозитория: в некоторых копиях репозитория
+shell-скрипты сохранены без права на исполнение.
+
+Минимальные требования: Node.js 18+ и npm. Для `./play.sh` дополнительно
+нужны Firefox и geckodriver (по умолчанию ожидаются пути
+`/snap/firefox/current/usr/lib/firefox/firefox` и `/snap/bin/geckodriver`,
+переопределяются через `FIREFOX_BIN` и `GECKODRIVER`) и графическая сессия
+X11/Xwayland. Без графики запускайте прогон с `HEADLESS=1`.
 
 Потом открыть в браузере: **http://localhost:3000**
 
@@ -41,11 +54,13 @@ PostgreSQL и поднимает полноценный сервер из пап
    -> В `start.sh` секрет передаётся **переменной окружения запускающего
    процесса**, а не только через `.env`.
 
-2. **Регистрация требует email.**
-   В форме на `/register` поле email помечено «optional», но DTO на бэкенде
-   валидирует `@IsEmail()`, поэтому пустой email даёт ошибку
-   `email must be an email`. -> В `play.mjs` email подставляется
-   автоматически (`<ник>@example.com`).
+2. **Регистрация с пустым email (исправлено).**
+   Раньше форма на `/register` отправляла пустую строку, а DTO на бэкенде
+   валидировал `@IsEmail()`; `@IsOptional()` пропускает только отсутствующее
+   поле, поэтому регистрация падала с `email must be an email`. Теперь
+   backend превращает пустую/пробельную строку в `undefined`, а frontend
+   вообще не отправляет пустое поле. В `play.mjs` email по-прежнему
+   подставляется автоматически (`<ник>@example.com`).
 
 ## Полуручной сценарий (если нужно кликать самому)
 
@@ -67,7 +82,7 @@ node manual-browser.js http://localhost:3000 --profile --no-close
 ## Сценарии прогона
 
 Подробное описание трёх вариантов и фраз-триггеров — в
-[`scenarios.md`](./scenarios.md). Кратко:
+[`SCENARIOS.md`](./SCENARIOS.md). Кратко:
 
 | Вариант | Запрос пользователя | Команда |
 |---------|---------------------|---------|
@@ -91,14 +106,14 @@ shots/bots/001-register, 002-login, 003-create-modal, 004-table-waiting,
 ## Где что лежит
 
 ```
-card1000/devenv/
+devenv/
 ├── setup.sh          # разовая настройка
 ├── start.sh          # запуск всего стека
 ├── start-pg-only.sh  # только PostgreSQL
 ├── stop.sh           # остановка
 ├── status.sh         # состояние портов и логов
 ├── play.sh / play.mjs# автопрогон в браузере (сценарии bots/join/create)
-├── scenarios.md      # описание 3 вариантов прогона и фраз-триггеров
+├── SCENARIOS.md      # описание 3 вариантов прогона и фраз-триггеров
 ├── pg.js             # обёртка над embedded-postgres
 ├── .pgdata/          # данные кластера PostgreSQL (не в git)
 ├── .run/             # pid-файлы и логи (не в git)
