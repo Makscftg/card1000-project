@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Тысяча — прототип стола</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-view="bidding">
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+  <div class="ambient ambient-c"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">1000</div>
+      <div class="brand-text">
+        <div class="brand-name">Тысяча</div>
+        <div class="brand-sub">онлайн-стол</div>
+      </div>
+    </div>
+
+    <div class="proto-switch" role="group" aria-label="Состояние макета">
+      <span class="proto-label">макет</span>
+      <button class="proto-btn is-active" data-view="bidding">Торги</button>
+      <button class="proto-btn" data-view="trick">Розыгрыш</button>
+      <button class="proto-btn" data-view="final">Финал</button>
+    </div>
+
+    <div class="hud-chips">
+      <div class="hud-chip">
+        <span>Раунд</span>
+        <b>26</b>
+      </div>
+      <div class="hud-chip">
+        <span>Фаза</span>
+        <b id="phaseLabel">Торги</b>
+      </div>
+      <div class="hud-chip">
+        <span>Козырь</span>
+        <b class="suit-heart">♥</b>
+      </div>
+      <div class="hud-chip hud-bid">
+        <span>Заявка</span>
+        <b id="bidValue">120</b>
+        <small id="bidOwner">Bot Bob</small>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button class="ghost-btn score-action" id="scoreBtn">Счёт</button>
+      <button class="ghost-btn" id="settingsBtn">Правила</button>
+      <button class="ghost-btn lobby" id="lobbyBtn">В лобби</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="felt" aria-label="Игровой стол">
+      <div class="felt-watermark">1000</div>
+      <div class="table-ring"></div>
+
+      <div class="talon-block">
+        <div class="card card-back talon-card"><span>1000</span></div>
+        <div class="talon-caption">
+          <span>Прикуп</span>
+          <span class="trump-pill">♥ козырь</span>
+        </div>
+      </div>
+
+      <article class="seat seat-alice" id="seatAlice">
+        <div class="avatar avatar-a">BA</div>
+        <div class="seat-body">
+          <div class="seat-top">
+            <span class="seat-name">Bot Alice</span>
+            <span class="turn-dot" title="Ждёт"></span>
+          </div>
+          <div class="seat-score" id="aliceScore">775</div>
+          <div class="seat-roles">
+            <span class="mini-chip">раздающий</span>
+          </div>
+          <div class="seat-stats">
+            <span class="stat-chip">взятки 4</span>
+            <span class="stat-chip bolts">болты 0</span>
+            <span class="stat-chip writeoffs">росписи 1</span>
+            <span class="stat-chip barrel">бочка 1</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="seat seat-bob is-active" id="seatBob">
+        <div class="avatar avatar-b">BB</div>
+        <div class="seat-body">
+          <div class="seat-top">
+            <span class="seat-name">Bot Bob</span>
+            <span class="turn-dot is-on"></span>
+          </div>
+          <div class="seat-score" id="bobScore">880</div>
+          <div class="seat-roles">
+            <span class="mini-chip gold">заказчик</span>
+          </div>
+          <div class="seat-stats">
+            <span class="stat-chip">взятки 5</span>
+            <span class="stat-chip bolts">болты 1</span>
+            <span class="stat-chip writeoffs">росписи 0</span>
+            <span class="stat-chip barrel">бочка 2/3</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- Центр стола: карта лежит в зоне того, кто её сыграл -->
+      <div class="trick-zones" id="trickZones">
+        <div class="play-slot slot-alice" data-player="alice">
+          <div class="slot-who"><span class="slot-avatar avatar-a">BA</span><span>Bot Alice</span></div>
+          <div class="slot-card" data-slot></div>
+          <div class="slot-tag" data-tag></div>
+        </div>
+
+        <div class="play-slot slot-me" data-player="me">
+          <div class="slot-who"><span class="slot-avatar avatar-me">ВЫ</span><span>Вы</span></div>
+          <div class="slot-card" data-slot></div>
+          <div class="slot-tag" data-tag></div>
+        </div>
+
+        <div class="play-slot slot-bob" data-player="bob">
+          <div class="slot-who"><span class="slot-avatar avatar-b">BB</span><span>Bot Bob</span></div>
+          <div class="slot-card" data-slot></div>
+          <div class="slot-tag" data-tag></div>
+        </div>
+      </div>
+
+      <!-- Информационная планка: внизу стола по центру -->
+      <div class="info-dock" id="infoDock">
+        <div class="trick-summary" id="trickSummary">
+          <div class="summary-top">
+            <span class="summary-label">Взятка 3 из 8</span>
+            <span class="summary-points">14 очков</span>
+          </div>
+          <div class="summary-lead" id="summaryLead">Забирает Bot Bob</div>
+          <div class="summary-bar"><i id="summaryBar" style="width: 37%"></i></div>
+        </div>
+
+        <div class="bid-panel" id="bidPanel">
+          <div class="bid-head">
+            <span class="bid-title">Торги</span>
+            <b>120</b>
+            <span>Bot Bob</span>
+          </div>
+          <div class="bid-buttons">
+            <button class="bid-btn">125</button>
+            <button class="bid-btn">130</button>
+            <button class="bid-btn">140</button>
+            <button class="bid-btn pass">Пас</button>
+          </div>
+          <div class="bid-hint">Минимум 125 · шаг 5 · предел 120 + марьяжи</div>
+        </div>
+
+        <div class="turn-banner" id="turnBanner">
+          <span class="pulse-dot"></span>
+          <span id="turnText">Ваш ход · выберите карту</span>
+        </div>
+      </div>
+
+      <article class="self-seat is-active" id="selfSeat">
+        <div class="avatar avatar-me">ВЫ</div>
+        <div class="self-body">
+          <div class="self-top">
+            <span class="seat-name">player2320354</span>
+            <span class="mini-chip gold">вы</span>
+          </div>
+          <div class="self-score" id="myScore">−225</div>
+          <div class="seat-stats">
+            <span class="stat-chip">взятки 1</span>
+            <span class="stat-chip bolts">болты 1</span>
+            <span class="stat-chip writeoffs">росписи 2</span>
+            <span class="stat-chip barrel">бочка 1</span>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Постоянно видимая таблица счёта -->
+    <aside class="scoreboard" aria-label="Счёт партии">
+      <section class="score-card standings-card">
+        <div class="score-head">
+          <div>
+            <div class="eyebrow">счёт партии</div>
+            <h3>Кто где</h3>
+          </div>
+          <span class="target-chip">до 1000</span>
+        </div>
+        <div class="standings" id="standings"></div>
+      </section>
+
+      <section class="score-card rounds-card">
+        <div class="score-head">
+          <div>
+            <div class="eyebrow">нарастающий итог</div>
+            <h3>История раундов</h3>
+          </div>
+          <span class="live-chip"><i></i>live</span>
+        </div>
+        <div class="rounds-scroll" id="roundsScroll"></div>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="hand-zone">
+    <div class="hand-head">
+      <div class="hand-title">Ваша рука <span>7 карт</span></div>
+      <div class="hand-tools">
+        <span class="hand-state" id="handState">торги: ваш ход</span>
+        <span class="hint">Клавиши 1–8 · клик по карте</span>
+        <button class="ghost-btn small" id="sortBtn">Сортировать</button>
+      </div>
+    </div>
+    <div class="hand" id="hand"></div>
+  </footer>
+
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <div class="eyebrow">стол · 26 раунд</div>
+          <h3 id="drawerTitle">Счёт и история</h3>
+        </div>
+        <button class="icon-x" id="drawerClose" aria-label="Закрыть">×</button>
+      </div>
+      <div class="drawer-tabs">
+        <button class="drawer-tab is-active" data-tab="score">Счёт</button>
+        <button class="drawer-tab" data-tab="rules">Правила</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </div>
+  </aside>
+
+  <div class="final-backdrop" id="finalOverlay" aria-hidden="true">
+    <div class="final-card">
+      <div class="final-glow"></div>
+      <div class="confetti c1"></div>
+      <div class="confetti c2"></div>
+      <div class="confetti c3"></div>
+      <div class="final-eyebrow">партия завершена</div>
+      <div class="final-crown">♥</div>
+      <h2>Победитель</h2>
+      <div class="final-winner">Bot Bob</div>
+      <div class="final-score">1000 очков</div>
+      <div class="final-table" id="finalTable"></div>
+      <div class="final-actions">
+        <button class="ghost-btn" id="finalLobby">В лобби</button>
+        <button class="primary-btn" id="finalReplay">Смотреть реплей</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
