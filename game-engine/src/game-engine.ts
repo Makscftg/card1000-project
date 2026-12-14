@@ -1248,6 +1248,9 @@ export function applyBarrelRules(
   if (candidates.length === 0) return;
 
   // Одновременный вход двоих/троих: никто не остаётся на бочке.
+  // Неудачная попытка засчитывается как скатывание: иначе игроки могли
+  // бесконечно подходить к порогу вдвоём и не расходовать лимит скатываний
+  // (в истории это выглядело как «4 захода на бочку вместо 3»).
   if (candidates.length > 1) {
     for (const p of candidates) {
       if (state.rules.barrelCapAtThreshold) p.score = threshold;
@@ -1257,6 +1260,7 @@ export function applyBarrelRules(
         data: { score: p.score },
         description: `${p.nickname} reached the barrel together with others — nobody stays`
       });
+      slideOffBarrel(state, p, 'reached the barrel together with others');
     }
     return;
   }

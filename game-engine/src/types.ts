@@ -53,7 +53,7 @@ export interface PlayerState {
   declaredTrump?: Suit;   // Declared trump suit
   isOnBarrel: boolean;     // Sitting on barrel (>=880)
   barrelAttempts: number; // Неудачных раундов подряд на бочке (до скатывания)
-  barrelSlides?: number;  // Сколько раз скатывался (до обнуления)
+  barrelSlides?: number;  // Неудачных заходов (скатываний) до обнуления счёта
   bolts: number;           // Number of bolts (0s)
   penalties: number;
   marriagePoints: number;  // Bonus points from declared marriages
@@ -145,7 +145,7 @@ export interface RuleSet {
   barrelKnockOffPenalty: number;
   barrelAttempts: number;                  // Неудачных раундов на бочке до скатывания
   barrelPenalty: number;                   // Штраф за скатывание (очки)
-  barrelSlidesBeforeReset: number;         // Скатываний до обнуления (0 = выкл.)
+  barrelSlidesBeforeReset: number;         // Неудачных заходов/скатываний до обнуления (0 = выкл.)
 
   // Штрафы и марьяжи
   boltPenalty: number;
