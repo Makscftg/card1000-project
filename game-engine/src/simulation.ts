@@ -121,6 +121,8 @@ export function buildSimState(
     players: state.players.map((p) => ({
       ...p,
       hand: (sampled[p.id] ?? p.hand).map((c) => ({ ...c })),
+      aceMarriagePoints: 0,
+      aceMarriageAwarded: false,
     })),
     // Важно: массивы копируем, иначе playCard/finishTrick.push
     // мутирует реальное состояние партии.

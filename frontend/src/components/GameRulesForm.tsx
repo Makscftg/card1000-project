@@ -27,8 +27,8 @@ const GROUPS: Group[] = [
       { kind: 'bool', key: 'writeOffEnabled', label: 'Роспись разрешена' },
       { kind: 'select', key: 'writeOffOpponentsGet', label: 'Соперникам', options: [{ value: 'halfBid', label: 'по половине заказа' }, { value: '60', label: 'по 60' }] },
       { kind: 'bool', key: 'writeOffBidderPays', label: 'У расписавшегося вычитать заказ' },
-      { kind: 'select', key: 'writeOffLimit', label: 'Лимит росписей', options: [{ value: 0, label: 'без лимита' }, { value: 3, label: '3' }, { value: 5, label: '5' }] },
-      { kind: 'select', key: 'writeOffThirdPenalty', label: 'Штраф за последнюю роспись', options: [{ value: 0, label: 'нет' }, { value: 120, label: '−120' }] },
+      { kind: 'select', key: 'writeOffLimit', label: 'Лимит росписей за партию', hint: 'После лимита расписываться нельзя', options: [{ value: 0, label: 'без лимита' }, { value: 3, label: '3' }, { value: 5, label: '5' }] },
+      { kind: 'select', key: 'writeOffThirdPenalty', label: 'Штраф за третью (лимитную) роспись', options: [{ value: 0, label: 'нет' }, { value: 120, label: '−120' }] },
     ],
   },
   {
@@ -36,7 +36,18 @@ const GROUPS: Group[] = [
     fields: [
       { kind: 'bool', key: 'goldenKonEnabled', label: 'Золотой кон включён' },
       { kind: 'select', key: 'goldenKonRounds', label: 'Раздач', options: [{ value: 3, label: '3' }] },
-      { kind: 'select', key: 'goldenKonMultiplier', label: 'Множитель', options: [{ value: 2, label: '×2' }] },
+      { kind: 'select', key: 'goldenKonMultiplier', label: 'Множитель', hint: 'очки, марьяжи, тузовый марьяж, болты и росписи', options: [{ value: 2, label: '×2' }] },
+      {
+        kind: 'select',
+        key: 'goldenKonResolution',
+        label: 'Если заказ не взят за все раздачи',
+        hint: 'Ни один заказчик не выполнил заказ',
+        options: [
+          { value: 'normal', label: 'играть дальше как обычно' },
+          { value: 'resetContinue', label: 'обнулить счёт и играть дальше' },
+          { value: 'resetRestart', label: 'обнулить счёт и повторить золотой кон' },
+        ],
+      },
     ],
   },
   {
@@ -66,7 +77,7 @@ const GROUPS: Group[] = [
   {
     title: 'Штрафы и марьяжи',
     fields: [
-      { kind: 'select', key: 'boltAfter3Zeros', label: 'Болт', options: [{ value: 'none', label: 'не считать' }, { value: 'consecutive', label: '3 подряд' }, { value: 'any', label: '3 любых' }] },
+      { kind: 'select', key: 'boltAfter3Zeros', label: 'Болты (накопительно)', options: [{ value: 'none', label: 'не считать' }, { value: 'any', label: '3 болта → −120' }, { value: 'consecutive', label: '3 болта (старое правило)' }] },
       { kind: 'select', key: 'boltPenalty', label: 'Штраф за болт', options: [{ value: 120, label: '−120' }, { value: 100, label: '−100' }] },
       { kind: 'bool', key: 'marriageFromFirstTrick', label: 'Марьяж можно с первой взятки' },
       { kind: 'select', key: 'aceMarriage', label: 'Тузовый марьяж', options: [

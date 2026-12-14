@@ -78,13 +78,19 @@ export default function GameLogs() {
       case 'AUTOMATIC_REDEAL':
         return 'Автоматическая пересдача (4 девятки или <14 очков)'
       case 'GOLDEN_KON':
-        return 'Золотой Кон активен в этом раунде!'
+        return `Золотой Кон активен (раздача ${log.data?.round ?? '?'} из ${log.data?.rounds ?? 3}, ×${log.data?.multiplier ?? 2})`
+      case 'GOLDEN_KON_SUCCESS':
+        return `Золотой Кон: заказчик выполнил заказ (${log.data?.bid})`
+      case 'GOLDEN_KON_RESET':
+        return `Золотой Кон: заказы не выполнены — счёт, болты и росписи обнулены`
+      case 'GOLDEN_KON_FINISHED':
+        return `Золотой Кон завершён — игра продолжается по обычным правилам`
       case 'FOUR_NINES':
         return `${playerName} имеет 4 девятки! (${log.data?.penalty})`
       case 'BARREL':
         return `${playerName} на бочке (${log.data?.score} очков, попытка ${log.data?.barrelAttempts})`
       case 'BOLT':
-        return `${playerName} получил болт! (всего ${log.data?.bolts})`
+        return `${playerName} получил болт${(log.data?.increment ?? 1) > 1 ? ` ×${log.data.increment}` : ''}! (всего ${log.data?.bolts})`
       case 'WRITE_OFF':
         return `${playerName} записался (роспись)! Счет сброшен до 0.`
       case 'MARRIAGE_DECLARED':

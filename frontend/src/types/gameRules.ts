@@ -22,6 +22,7 @@ export interface GameRules {
   goldenKonEnabled: boolean
   goldenKonRounds: number
   goldenKonMultiplier: number
+  goldenKonResolution: 'normal' | 'resetContinue' | 'resetRestart'
 
   // Особые счета
   resetAt555: boolean
@@ -74,6 +75,7 @@ export const DEFAULT_GAME_RULES: GameRules = {
   goldenKonEnabled: false,
   goldenKonRounds: 3,
   goldenKonMultiplier: 2,
+  goldenKonResolution: 'normal',
 
   resetAt555: false,
   resetAtMinus555: false,
@@ -91,7 +93,7 @@ export const DEFAULT_GAME_RULES: GameRules = {
   barrelSlidesBeforeReset: 3,
 
   roundTo5ForNonBidder: true,
-  boltAfter3Zeros: 'consecutive',
+  boltAfter3Zeros: 'any',
   boltPenalty: 120,
   marriageFromFirstTrick: false,
   aceMarriage: 'off',

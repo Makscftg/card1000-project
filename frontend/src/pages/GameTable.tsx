@@ -19,6 +19,15 @@ interface GamePlayer {
   barrelSlides?: number
 }
 
+// Компактные маркеры состояния игрока, запоминаемые вместе с итогом раунда.
+interface RoundMark {
+  barrels: number        // накопительное число заходов на бочку
+  barrelAttempts: number // попытки текущей бочки
+  onBarrel: boolean
+  bolts: number
+  writeOffs: number
+}
+
 interface GameState {
   id: string
   status: string
@@ -30,11 +39,16 @@ interface GameState {
   bidderId: string | null
   bidActions?: { playerId: string; action: 'bid' | 'pass'; amount?: number }[]
   trumpSuit: string | null
+  trumpDeclarerId?: string | null
   tricks: any[]
   currentTrick: any[]
   talon: any[]
   talonPoints?: number
   roundNumber: number
+  goldenKon?: boolean
+  goldenKonRound?: number
+  goldenKonSuccess?: boolean
+  goldenKonCycles?: number
   logs: any[]
   rules: Record<string, any>
 }
@@ -58,6 +72,17 @@ const PHASE_RU: Record<string, string> = {
   round_finished: 'Финал'
 }
 
+const SUIT_ORDER = ['hearts', 'diamonds', 'clubs', 'spades']
+const RANK_SORT: Record<string, number> = { '9': 0, 'J': 1, 'Q': 2, 'K': 3, '10': 4, 'A': 5 }
+
+const sortHandForDisplay = (hand: any[], order: 'asc' | 'desc'): any[] =>
+  [...hand].sort((a, b) => {
+    const suitDiff = SUIT_ORDER.indexOf(a.suit) - SUIT_ORDER.indexOf(b.suit)
+    if (suitDiff !== 0) return suitDiff
+    const rankDiff = (RANK_SORT[a.rank] ?? 0) - (RANK_SORT[b.rank] ?? 0)
+    return order === 'asc' ? rankDiff : -rankDiff
+  })
+
 const hasMarriage = (hand: any[], suit: string): boolean => {
   const suitCards = hand.filter((c: any) => c.suit === suit)
   return suitCards.some((c: any) => c.rank === 'K') && suitCards.some((c: any) => c.rank === 'Q')
@@ -65,6 +90,16 @@ const hasMarriage = (hand: any[], suit: string): boolean => {
 
 const sameCard = (a: any, b: any): boolean =>
   !!a && !!b && a.rank === b.rank && a.suit === b.suit
+
+// Мини-бочка: контур + полоски, равные числу потраченных попыток (0..3).
+const barrelGlyph = (attempts: number, dim: boolean, key: number) => (
+  <svg key={key} className={`tt-rm-barrel ${dim ? 'is-dim' : ''}`} viewBox="0 0 10 12" aria-hidden="true">
+    <path d="M2 1 Q0 6 2 11 L8 11 Q10 6 8 1 Z" fill="rgba(197,139,255,.12)" stroke="currentColor" strokeWidth={1.2} />
+    {attempts >= 1 && <path d="M2.4 9.6 H7.6" stroke="currentColor" strokeWidth={1} />}
+    {attempts >= 2 && <path d="M1.9 7.2 H8.1" stroke="currentColor" strokeWidth={1} />}
+    {attempts >= 3 && <path d="M2.4 4.8 H7.6" stroke="currentColor" strokeWidth={1} />}
+  </svg>
+)
 
 export default function GameTable() {
   const { gameId } = useParams<{ gameId: string }>()
@@ -83,8 +118,12 @@ export default function GameTable() {
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('marriageMode') : null
     return saved === 'manual' ? 'manual' : 'auto'
   })
+  const [queuedMarriage, setQueuedMarriage] = useState<string | null>(null)
+  const [handOrder, setHandOrder] = useState<'asc' | 'desc'>(() => {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('handOrder') : null
+    return saved === 'desc' ? 'desc' : 'asc'
+  })
   const declaredMarriagesRef = useRef<string[]>([])
-  const autoMarriageTrickRef = useRef<number>(-1)
 
   const [finalBidAmount, setFinalBidAmount] = useState<number>(0)
 
@@ -96,6 +135,8 @@ export default function GameTable() {
   const [scoreHistory, setScoreHistory] = useState<Array<{
     roundNumber: number
     scores: Record<string, number>
+    marks: Record<string, RoundMark>
+    writeOffLimit: number
   }>>([])
 
   const calculateMaxPossibleBid = (hand: any[], trumpSuit: string | null): number => {
@@ -106,6 +147,11 @@ export default function GameTable() {
       if (hasMarriage(hand, suit)) {
         marriagePoints += MARRIAGE_POINTS[suit][suit === trumpSuit ? 'trump' : 'notrump']
       }
+    }
+    // Тузовый марьяж тоже даёт право торговаться выше: 4 туза = +200.
+    const aceMarriageOn = gameState?.rules?.aceMarriage && gameState.rules.aceMarriage !== 'off'
+    if (aceMarriageOn && hand.filter((c: any) => c.rank === 'A').length === 4) {
+      marriagePoints += 200
     }
     return 120 + marriagePoints
   }
@@ -122,7 +168,7 @@ export default function GameTable() {
     const currentBid = gameState.bid || 0
     const minBid = Math.max(100, currentBid + 5)
     const maxBid = currentPlayer ? calculateMaxPossibleBid(currentPlayer.hand, gameState.trumpSuit) : 200
-    return generateValidBids(minBid, Math.min(maxBid, 300))
+    return generateValidBids(minBid, Math.min(maxBid, 620))
   }
 
   useEffect(() => {
@@ -152,11 +198,28 @@ export default function GameTable() {
     if (round <= 0) return
     const key = gameState.status === 'finished' ? round + 1 : round
     const currentScores: Record<string, number> = {}
-    gameState.players.forEach(p => { currentScores[p.id] = p.score })
+    const currentMarks: Record<string, RoundMark> = {}
+    gameState.players.forEach(p => {
+      currentScores[p.id] = p.score
+      // Счётчик бочек = уже случившиеся скатывания + текущий заход.
+      // При падении на ноль движок обнуляет barrelSlides — иконки исчезают.
+      currentMarks[p.id] = {
+        barrels: (p.barrelSlides ?? 0) + (p.isOnBarrel ? 1 : 0),
+        barrelAttempts: p.barrelAttempts ?? 0,
+        onBarrel: !!p.isOnBarrel,
+        bolts: p.bolts ?? 0,
+        writeOffs: p.writeOffs ?? 0
+      }
+    })
 
     setScoreHistory(prev => {
       if (prev.some(entry => entry.roundNumber === key)) return prev
-      return [{ roundNumber: key, scores: currentScores }, ...prev].slice(0, 12)
+      return [{
+        roundNumber: key,
+        scores: currentScores,
+        marks: currentMarks,
+        writeOffLimit: gameState.rules?.writeOffLimit ?? 0
+      }, ...prev].slice(0, 12)
     })
   }, [gameState?.roundNumber, gameState?.players, gameState?.status])
 
@@ -212,16 +275,31 @@ export default function GameTable() {
   }
 
   const handlePlayCard = (card: any) => {
-    if (socket && isCurrentPlayer && gameState?.phase === 'trick_playing') {
-      socket.emit('play_card', { gameId, playerId: user?.id, card })
+    if (!socket || !isCurrentPlayer || gameState?.phase !== 'trick_playing') return
+
+    const me = gameState.players.find(p => p.id === user?.id)
+    const leading = gameState.currentTrick.length === 0
+    const isMarriageCard = leading && (card.rank === 'K' || card.rank === 'Q')
+    const hasMarriageInHand = !!me && hasMarriage(me.hand, card.suit)
+    const marriageAllowed = gameState.rules?.marriageFromFirstTrick || (me?.tricksWon ?? 0) > 0
+    const alreadyDeclared = declaredMarriagesRef.current.includes(card.suit)
+    const shouldDeclare = isMarriageCard && hasMarriageInHand && marriageAllowed && !alreadyDeclared &&
+      (marriageMode === 'auto' || queuedMarriage === card.suit)
+
+    if (shouldDeclare) {
+      // Козырем масть становится только в момент хода картой марьяжа (K или Q).
+      declaredMarriagesRef.current.push(card.suit)
+      socket.emit('declare_marriage', { gameId, playerId: user?.id, suit: card.suit })
     }
+
+    setQueuedMarriage(null)
+    socket.emit('play_card', { gameId, playerId: user?.id, card })
   }
 
   const handleDeclareMarriage = (suit: string) => {
-    if (socket && isCurrentPlayer && gameState?.phase === 'trick_playing' && !declaredMarriagesRef.current.includes(suit)) {
-      declaredMarriagesRef.current.push(suit)
-      socket.emit('declare_marriage', { gameId, playerId: user?.id, suit })
-    }
+    if (!isCurrentPlayer || gameState?.phase !== 'trick_playing') return
+    if (!getAvailableMarriages().includes(suit)) return
+    setQueuedMarriage(prev => prev === suit ? null : suit)
   }
 
   const calculateTrickPoints = (playerId: string): number => {
@@ -279,34 +357,16 @@ export default function GameTable() {
 
   useEffect(() => {
     declaredMarriagesRef.current = []
-    autoMarriageTrickRef.current = -1
+    setQueuedMarriage(null)
   }, [gameState?.roundNumber])
 
   useEffect(() => {
-    if (!gameState || marriageMode !== 'auto') return
-    if (gameState.phase !== 'trick_playing') return
-    if (gameState.currentTrick.length > 0) return
-    if (autoMarriageTrickRef.current === gameState.tricks.length) return
-    const myIdx = gameState.players.findIndex(p => p.id === user?.id)
-    if (myIdx === -1 || gameState.currentPlayerIndex !== myIdx) return
-    const me = gameState.players[myIdx]
-    if (!gameState.rules?.marriageFromFirstTrick && (me.tricksWon ?? 0) === 0) return
-    const suits = ['hearts', 'diamonds', 'clubs', 'spades']
-    const available = suits.filter(suit => {
-      const cards = me.hand.filter((c: any) => c.suit === suit)
-      return cards.some((c: any) => c.rank === 'K') &&
-        cards.some((c: any) => c.rank === 'Q') &&
-        !declaredMarriagesRef.current.includes(suit)
-    })
-    if (!available.length) return
-    const suit = available[0]
-    declaredMarriagesRef.current.push(suit)
-    autoMarriageTrickRef.current = gameState.tricks.length
-    socketRef.current?.emit('declare_marriage', { gameId, playerId: user?.id, suit })
-  }, [gameState, marriageMode, user?.id, gameId])
+    if (gameState?.phase !== 'trick_playing') setQueuedMarriage(null)
+  }, [gameState?.phase])
 
   const switchMarriageMode = (mode: 'auto' | 'manual') => {
     setMarriageMode(mode)
+    setQueuedMarriage(null)
     try { localStorage.setItem('marriageMode', mode) } catch { /* noop */ }
   }
 
@@ -346,6 +406,17 @@ export default function GameTable() {
   }
 
   const currentPlayer = gameState.players.find(p => p.id === user?.id)
+  const visibleHand = sortHandForDisplay(
+    (currentPlayer?.hand || []).filter((card: any) =>
+      !Object.values(giveAssignments).some((assigned: any) => sameCard(assigned, card))
+    ),
+    handOrder
+  )
+  const toggleHandOrder = () => {
+    const next = handOrder === 'asc' ? 'desc' : 'asc'
+    setHandOrder(next)
+    try { localStorage.setItem('handOrder', next) } catch { /* noop */ }
+  }
   const isCurrentPlayer = gameState.players[gameState.currentPlayerIndex]?.id === user?.id
 
   const mySeatIndex = gameState.players.findIndex(p => p.id === user?.id)
@@ -360,8 +431,18 @@ export default function GameTable() {
   const maxPossibleBid = currentPlayer && gameState
     ? calculateMaxPossibleBid(currentPlayer.hand, gameState.trumpSuit)
     : 200
-  const validBids = generateValidBids(gameState.bid, Math.min(maxPossibleBid, 300))
+  const validBids = generateValidBids(gameState.bid, Math.min(maxPossibleBid, 620))
   const currentTurn = gameState.players[gameState.currentPlayerIndex]
+  const trumpDeclarer = gameState.trumpDeclarerId
+    ? gameState.players.find(p => p.id === gameState.trumpDeclarerId)
+    : undefined
+
+  const writeOffLimit = gameState.rules?.writeOffLimit ?? 0
+  const writeOffsUsed = currentPlayer?.writeOffs ?? 0
+  const writeOffIncrement = gameState.goldenKon ? 2 : 1
+  const writeOffLimitReached = writeOffLimit > 0 && writeOffsUsed + writeOffIncrement > writeOffLimit
+  const canWriteOff = gameState.rules?.writeOffEnabled !== false &&
+    gameState.bidderId === user?.id && !writeOffLimitReached
 
   const isCreator = gameState.players[0]?.id === user?.id
   const canEditRules = isCreator && gameState.phase === 'waiting'
@@ -434,12 +515,17 @@ export default function GameTable() {
           <div className="tt-seat-roles">
             {gameState.dealerIndex === idx && <span className="tt-mini-chip">раздающий</span>}
             {gameState.bidderId === player.id && <span className="tt-mini-chip is-gold">заказчик</span>}
+            {gameState.trumpDeclarerId === player.id && gameState.trumpSuit && (
+              <span className="tt-mini-chip is-gold">козырь {suitSym(gameState.trumpSuit)}</span>
+            )}
           </div>
           <div className="tt-seat-stats">
             <span className="tt-stat">взятки {player.tricksWon}</span>
             <span className="tt-stat">очки взяток {calculateTrickPoints(player.id)}</span>
             <span className="tt-stat tt-stat-bolts">болты {player.bolts ?? 0}</span>
-            <span className="tt-stat tt-stat-writeoffs">росписи {player.writeOffs ?? 0}</span>
+            <span className="tt-stat tt-stat-writeoffs">
+              росписи {player.writeOffs ?? 0}{(gameState.rules?.writeOffLimit ?? 0) > 0 ? `/${gameState.rules.writeOffLimit}` : ''}
+            </span>
             <span className="tt-stat tt-stat-barrel">{barrelChip}</span>
           </div>
           {phaseAction(player) && <div className="tt-seat-action">{phaseAction(player)}</div>}
@@ -448,41 +534,81 @@ export default function GameTable() {
     )
   }
 
-  const standingsView = () => (
-    <div className="tt-standings">
-      {gameState.players.map(player => {
-        const top = Math.max(...gameState.players.map(p => p.score))
-        const pct = Math.max(0, Math.min(100, (player.score / 1000) * 100))
-        const cls = [
-          'tt-standing',
-          player.score === top ? 'is-leader' : '',
-          player.score < 0 ? 'is-negative' : '',
-          player.id === user?.id ? 'is-you' : ''
-        ].filter(Boolean).join(' ')
-        return (
-          <div className={cls} key={player.id}>
-            <div className={`tt-stand-avatar ${avatarClass(player)}`}>{initials(player)}</div>
-            <div className="tt-stand-body">
-              <div className="tt-stand-top">
-                <span className="tt-stand-name">{player.nickname}</span>
-                <span className="tt-stand-score">{player.score}</span>
+  const standingsView = () => {
+    const ranked = [...gameState.players].sort((a, b) => b.score - a.score)
+    const top = ranked[0]?.score ?? 0
+    return (
+      <div className="tt-standings">
+        {ranked.map((player, place) => {
+          const pct = Math.max(0, Math.min(100, (player.score / 1000) * 100))
+          const cls = [
+            'tt-standing',
+            player.score === top ? 'is-leader' : '',
+            player.score < 0 ? 'is-negative' : '',
+            player.id === user?.id ? 'is-you' : ''
+          ].filter(Boolean).join(' ')
+          return (
+            <div className={cls} key={player.id}>
+              <span className="tt-stand-place" title="место">{place + 1}</span>
+              <div className={`tt-stand-avatar ${avatarClass(player)}`}>{initials(player)}</div>
+              <div className="tt-stand-body">
+                <div className="tt-stand-top">
+                  <span className="tt-stand-name">{player.nickname}</span>
+                  <span className="tt-stand-score">{player.score}</span>
+                </div>
+                <div className="tt-stand-bar"><i style={{ width: `${pct}%` }} /></div>
               </div>
-              <div className="tt-stand-bar"><i style={{ width: `${pct}%` }} /></div>
+              <span className="tt-stand-tricks" title="взятки">{player.tricksWon}</span>
             </div>
-            <span className="tt-stand-tricks" title="взятки">{player.tricksWon}</span>
-          </div>
-        )
-      })}
-    </div>
-  )
+          )
+        })}
+      </div>
+    )
+  }
+
+  const roundMarkCell = (entry: (typeof scoreHistory)[number], player: GamePlayer) => {
+    const mark = entry.marks?.[player.id]
+    const barrelCount = Math.min(mark?.barrels ?? 0, barrelLimit)
+    const boltCount = Math.min(mark?.bolts ?? 0, 3)
+    const writeOffs = mark?.writeOffs ?? 0
+    const woLimit = entry.writeOffLimit ?? 0
+    return (
+      <span className="tt-rm-cell" style={{ ['--tt-bm' as any]: barrelLimit }}>
+        <span
+          className="tt-rm-barrels"
+          title={barrelCount > 0 ? `бочек ${barrelCount}, попыток ${mark?.barrelAttempts ?? 0}/${barrelLimit}` : undefined}
+        >
+          {Array.from({ length: barrelCount }, (_, i) =>
+            barrelGlyph(i === barrelCount - 1 ? (mark?.barrelAttempts ?? 0) : 3, !mark?.onBarrel, i)
+          )}
+        </span>
+        <span className="tt-rm-score">{entry.scores[player.id] ?? 0}</span>
+        <span className="tt-rm-after">
+          <span className="tt-rm-bolts" title={boltCount > 0 ? `болты ${boltCount}` : undefined}>
+            {Array.from({ length: boltCount }, (_, i) => (
+              <i key={i} className={`tt-rm-bolt ${i % 2 === 0 ? 'is-r' : 'is-l'}`}>T</i>
+            ))}
+          </span>
+          <span
+            className="tt-rm-wo"
+            title={writeOffs > 0 ? `росписи ${writeOffs}${woLimit > 0 ? `/${woLimit}` : ''}` : undefined}
+          >
+            {writeOffs > 0 && (
+              <><b>Р</b><sup>{writeOffs}</sup>{woLimit > 0 && <span>/{woLimit}</span>}</>
+            )}
+          </span>
+        </span>
+      </span>
+    )
+  }
 
   const roundsView = () => (
     <div className="tt-rounds-scroll">
       {scoreHistory.length > 0 ? (
-        <table className="tt-rounds-table">
+        <table className="tt-rounds-table tt-rm">
           <thead>
             <tr>
-              <th>#</th>
+              <th>№</th>
               {gameState.players.map(p => (
                 <th key={p.id}>{shortName(p.nickname)}</th>
               ))}
@@ -496,9 +622,9 @@ export default function GameTable() {
                 : index === 0 ? 'is-current' : ''
               return (
                 <tr className={cls} key={index}>
-                  <td>#{shown}</td>
+                  <td>{shown}</td>
                   {gameState.players.map(p => (
-                    <td key={p.id}>{shown === 0 ? '' : (entry.scores[p.id] ?? 0)}</td>
+                    <td key={p.id}>{shown === 0 ? '' : roundMarkCell(entry, p)}</td>
                   ))}
                 </tr>
               )
@@ -742,8 +868,15 @@ export default function GameTable() {
                 >
                   Передать ({placed}/2)
                 </button>
-                {gameState.rules?.writeOffEnabled !== false && gameState.bidderId === user?.id && (
+                {canWriteOff && (
                   <button className="tt-action tt-action-rose" data-writeoff="1" onClick={handleWriteOff}>Расписаться</button>
+                )}
+                {gameState.bidderId === user?.id && writeOffLimit > 0 && (
+                  <span className="tt-hint" data-writeoff-state={writeOffLimitReached ? 'limit' : 'ok'}>
+                    {writeOffLimitReached
+                      ? 'Лимит росписей исчерпан'
+                      : `Росписи: ${writeOffsUsed}/${writeOffLimit}${gameState.goldenKon ? ' · на золотом кону роспись = 2' : ''}`}
+                  </span>
                 )}
                 {gameState.rules?.redealTalonUnder5 === true &&
                   gameState.bidderId === user?.id &&
@@ -784,8 +917,15 @@ export default function GameTable() {
                 >
                   Заказ {finalBidAmount}
                 </button>
-                {gameState.rules?.writeOffEnabled !== false && gameState.bidderId === user?.id && (
+                {canWriteOff && (
                   <button className="tt-action tt-action-rose" data-writeoff="1" onClick={handleWriteOff}>Расписаться</button>
+                )}
+                {gameState.bidderId === user?.id && writeOffLimit > 0 && (
+                  <span className="tt-hint" data-writeoff-state={writeOffLimitReached ? 'limit' : 'ok'}>
+                    {writeOffLimitReached
+                      ? 'Лимит росписей исчерпан'
+                      : `Росписи: ${writeOffsUsed}/${writeOffLimit}${gameState.goldenKon ? ' · на золотом кону роспись = 2' : ''}`}
+                  </span>
                 )}
               </div>
             )}
@@ -811,8 +951,18 @@ export default function GameTable() {
                 <button className={`tt-seg ${marriageMode === 'auto' ? 'is-on' : ''}`} onClick={() => switchMarriageMode('auto')}>авто</button>
                 <button className={`tt-seg ${marriageMode === 'manual' ? 'is-on' : ''}`} onClick={() => switchMarriageMode('manual')}>вручную</button>
                 {marriageMode === 'manual' && isCurrentPlayer && getAvailableMarriages().map(suit => (
-                  <button key={suit} className="tt-bid-btn" onClick={() => handleDeclareMarriage(suit)}>{suitSym(suit)}</button>
+                  <button
+                    key={suit}
+                    className={`tt-bid-btn ${queuedMarriage === suit ? 'is-on' : ''}`}
+                    title="Объявить марьяж и сыграть K или Q этой масти"
+                    onClick={() => handleDeclareMarriage(suit)}
+                  >
+                    {suitSym(suit)}
+                  </button>
                 ))}
+                {marriageMode === 'manual' && queuedMarriage && (
+                  <span className="tt-hint">сыграйте K или Q {suitSym(queuedMarriage)}</span>
+                )}
                 {showLastTrick && (
                   <button
                     className="tt-action tt-action-gold"
@@ -858,9 +1008,23 @@ export default function GameTable() {
 
         <div className="tt-hud">
           <div className="tt-chip"><span>Раунд</span><b>{gameState.roundNumber}</b></div>
+          {gameState.goldenKon && (
+            <div className="tt-chip tt-chip-bid" data-golden-kon="1" title="Золотой кон: очки, болты и росписи удваиваются">
+              <span>Золотой кон</span>
+              <b>×{gameState.rules?.goldenKonMultiplier ?? 2}</b>
+              <small>
+                {gameState.goldenKonRound ?? 1}/{gameState.rules?.goldenKonRounds ?? 3}
+                {gameState.goldenKonSuccess ? ' · заказ взят' : ''}
+              </small>
+            </div>
+          )}
           <div className="tt-chip"><span>Фаза</span><b>{PHASE_RU[gameState.phase] || gameState.phase}</b></div>
           {gameState.trumpSuit && (
-            <div className="tt-chip"><span>Козырь</span><b className="tt-suit-red">{suitSym(gameState.trumpSuit)}</b></div>
+            <div className="tt-chip">
+              <span>Козырь</span>
+              <b className="tt-suit-red">{suitSym(gameState.trumpSuit)}</b>
+              <small>{trumpDeclarer?.nickname || '—'}</small>
+            </div>
           )}
           {gameState.bid > 0 && (
             <div className="tt-chip tt-chip-bid">
@@ -893,7 +1057,12 @@ export default function GameTable() {
             <div className="tt-card-back tt-talon-card">1000</div>
             <div className="tt-talon-caption">
               <span>Прикуп</span>
-              {gameState.trumpSuit && <span className="tt-trump-pill">{suitSym(gameState.trumpSuit)} козырь</span>}
+              {gameState.trumpSuit && (
+                <span className="tt-trump-pill">
+                  {suitSym(gameState.trumpSuit)} козырь
+                  {trumpDeclarer ? ` · ${shortName(trumpDeclarer.nickname)}` : ''}
+                </span>
+              )}
             </div>
           </div>
 
@@ -937,9 +1106,16 @@ export default function GameTable() {
       <footer className="tt-hand-zone">
         <div className="tt-hand-head">
           <div className="tt-hand-title">
-            Ваша рука <span>{currentPlayer?.hand.length || 0} карт</span>
+            Ваша рука <span>{visibleHand.length} карт</span>
           </div>
           <div className="tt-hand-tools">
+            <button
+              className="tt-seg"
+              onClick={toggleHandOrder}
+              title="Порядок карт в мастях: от младшей к старшей или наоборот"
+            >
+              {handOrder === 'asc' ? '9 → A' : 'A → 9'}
+            </button>
             <span className="tt-hand-state">
               {gameState.phase === 'trick_playing'
                 ? isCurrentPlayer ? 'можно ходить' : 'ход соперника'
@@ -949,12 +1125,13 @@ export default function GameTable() {
           </div>
         </div>
         <div className="tt-hand" data-hand-row>
-          {(currentPlayer?.hand || []).map((card: any, index: number) => {
+          {visibleHand.map((card: any, index: number) => {
             const assigned = Object.values(giveAssignments).some((c: any) => sameCard(c, card))
             const pending = sameCard(pendingGiveCard, card)
             const inGivePhase = gameState.phase === 'give_cards' && isCurrentPlayer
             const playable = isCurrentPlayer &&
               (gameState.phase === 'give_cards' || gameState.phase === 'trick_playing')
+            const suitStart = index > 0 && visibleHand[index - 1].suit !== card.suit
             return (
               <button
                 key={index}
@@ -967,7 +1144,8 @@ export default function GameTable() {
                   `suit-${card.suit}`,
                   playable ? 'is-playable' : 'is-locked',
                   assigned ? 'is-assigned' : '',
-                  pending ? 'is-pending' : ''
+                  pending ? 'is-pending' : '',
+                  suitStart ? 'is-suit-start' : ''
                 ].filter(Boolean).join(' ')}
                 onClick={() => {
                   if (inGivePhase) pickGiveCard(card)

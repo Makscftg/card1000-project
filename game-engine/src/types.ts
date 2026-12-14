@@ -60,6 +60,7 @@ export interface PlayerState {
   marriageSuit?: Suit;    // Suit of the declared marriage (to check if K/Q played)
   writeOffs?: number;     // How many times the player wrote off (роспись)
   aceMarriageAwarded?: boolean; // Ace marriage bonus already given this round
+  aceMarriagePoints?: number;   // Бонус тузового марьяжа в очках текущей раздачи
 }
 
 // Game phases (FSM states)
@@ -121,6 +122,14 @@ export interface RuleSet {
   goldenKonEnabled: boolean;
   goldenKonRounds: number;
   goldenKonMultiplier: number;
+  /**
+   * Что делать, если за все раздачи золотого кона ни один заказчик
+   * не выполнил свой заказ:
+   *  - normal         — просто продолжить обычную игру;
+   *  - resetContinue  — обнулить счёт и продолжить обычную игру;
+   *  - resetRestart   — обнулить счёт и начать золотой кон заново.
+   */
+  goldenKonResolution: 'normal' | 'resetContinue' | 'resetRestart';
 
   // Особые счета
   resetAt555: boolean;
@@ -174,6 +183,7 @@ export interface GameState {
   passCount: number;         // Number of consecutive passes in current bidding
   bidActions?: BidRoundAction[];  // What each player said in the current bidding round
   trumpSuit: Suit | null;
+  trumpDeclarerId?: string | null; // Player who made the marriage suit trump
   tricks: Trick[];         // All played tricks
   currentTrick: CardInTrick[]; // Current trick (up to 3 cards)
   talon: Card[];           // Talon (3 cards)
@@ -181,6 +191,9 @@ export interface GameState {
   discard: Card[];         // Cards discarded to opponents
   roundNumber: number;
   goldenKon: boolean;      // Golden kon (last 3 rounds)
+  goldenKonRound: number;  // Номер раздачи внутри текущего золотого кона (0 — не активен)
+  goldenKonSuccess: boolean; // Хотя бы один заказчик выполнил заказ в текущем золотом коне
+  goldenKonCycles: number; // Сколько циклов золотого кона уже стартовало (0 — ещё не было)
   rules: RuleSet;           // Selected rule set
   logs: GameLogEntry[];     // Full audit log
   createdAt: number;

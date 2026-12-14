@@ -41,6 +41,9 @@ export interface GameState {
   discard: Card[];
   roundNumber: number;
   goldenKon: boolean;
+  goldenKonRound?: number;
+  goldenKonSuccess?: boolean;
+  goldenKonCycles?: number;
   rules: any;
   logs: any[];
   createdAt: number;

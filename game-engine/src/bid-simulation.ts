@@ -77,8 +77,8 @@ function playAsBidder(
     phase: 'trick_playing' as any,
     players: state.players.map((p) =>
       p.id === me.id
-        ? { ...p, hand: hand.map((c) => ({ ...c })), tricksWon: 0, marriagePoints: 0, marriageSuit: undefined }
-        : { ...p, hand: (sampled[p.id] ?? []).map((c) => ({ ...c })), tricksWon: 0, marriagePoints: 0, marriageSuit: undefined }
+        ? { ...p, hand: hand.map((c) => ({ ...c })), tricksWon: 0, marriagePoints: 0, marriageSuit: undefined, aceMarriagePoints: 0, aceMarriageAwarded: false }
+        : { ...p, hand: (sampled[p.id] ?? []).map((c) => ({ ...c })), tricksWon: 0, marriagePoints: 0, marriageSuit: undefined, aceMarriagePoints: 0, aceMarriageAwarded: false }
     ),
     bid,
     bidderId: me.id,

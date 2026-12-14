@@ -7,6 +7,9 @@ import { GameState, GamePhase, GameStatus, PlayerState, RuleSet, GameLogEntry, A
 import { createShuffledDeck, dealCards, sortHand, removeCardFromHand, calculateHandPoints, hasFourNines, hasLessThan14Points, hasMarriage } from './deck';
 import { determineTrickWinner, calculateTrickPoints, canPlayCard, isValidBid, isBiddingComplete, getNextPlayerIndex, isGameOver, getValidCards, getMarriagePoints } from './trick';
 
+/** Очки тузового марьяжа (начисляются один раз за раунд). */
+export const ACE_MARRIAGE_POINTS = 200;
+
 // Import functions that we'll re-export (avoid circular calls)
 // These are the actual implementations
 
@@ -30,7 +33,7 @@ export const DEFAULT_RULES: RuleSet = {
   barrelAt: 880,
   need1005ToWin: false,
   goldenKonFirst3Rounds: false,
-  boltAfter3Zeros: 'consecutive',
+  boltAfter3Zeros: 'any',
   marriageFromFirstTrick: false,
   fourNinesPenaltyOrBonus: 'none', // 'none' | '360' | '200' | '100' | '-360'
   darkBidAllowed: false,
@@ -53,6 +56,7 @@ export const DEFAULT_RULES: RuleSet = {
   goldenKonEnabled: false,
   goldenKonRounds: 3,
   goldenKonMultiplier: 2,
+  goldenKonResolution: 'normal',
 
   resetAt555: false,
   resetAtMinus555: false,
@@ -107,7 +111,8 @@ export function createGameState(
     penalties: 0,
     marriagePoints: 0,
     writeOffs: 0,
-    aceMarriageAwarded: false
+    aceMarriageAwarded: false,
+    aceMarriagePoints: 0
   }));
   
   return {
@@ -128,6 +133,9 @@ export function createGameState(
     discard: [],
     roundNumber: 1,
     goldenKon: false,
+    goldenKonRound: 0,
+    goldenKonSuccess: false,
+    goldenKonCycles: 0,
     rules: finalRules,
     logs: [],
     createdAt: Date.now(),
@@ -146,6 +154,79 @@ function addLog(gameState: GameState, entry: Omit<GameLogEntry, 'timestamp'>): v
   gameState.logs.push(logEntry);
 }
 
+/** Множитель очков во время золотого кона. */
+function goldenKonMultiplierFor(state: GameState): number {
+  return state.goldenKon ? (state.rules.goldenKonMultiplier ?? 2) : 1;
+}
+
+/** Старт нового цикла золотого кона (первая раздача). */
+function startGoldenKonCycle(state: GameState): void {
+  state.goldenKon = true;
+  state.goldenKonRound = 1;
+  state.goldenKonSuccess = false;
+  state.goldenKonCycles = (state.goldenKonCycles ?? 0) + 1;
+
+  addLog(state, {
+    playerId: undefined,
+    action: 'GOLDEN_KON',
+    data: {
+      cycle: state.goldenKonCycles,
+      round: state.goldenKonRound,
+      rounds: state.rules.goldenKonRounds ?? 3,
+      multiplier: state.rules.goldenKonMultiplier ?? 2,
+    },
+    description: `Golden Kon cycle ${state.goldenKonCycles} started (×${state.rules.goldenKonMultiplier ?? 2})`
+  });
+}
+
+/** Золотой кон завершён — дальше играем по обычным правилам. */
+function endGoldenKon(state: GameState, reason: 'success' | 'normal' | 'reset'): void {
+  addLog(state, {
+    playerId: undefined,
+    action: 'GOLDEN_KON_FINISHED',
+    data: { cycle: state.goldenKonCycles, reason },
+    description: reason === 'success'
+      ? 'Golden Kon finished: a bid was made'
+      : reason === 'reset'
+        ? 'Golden Kon finished without a made bid — scores reset, normal game continues'
+        : 'Golden Kon finished, normal game continues'
+  });
+  state.goldenKon = false;
+  state.goldenKonRound = 0;
+}
+
+/**
+ * Обнуление счёта после неудачного золотого кона.
+ * Вместе со счётом сбрасываются болты, росписи и состояние бочки:
+ * эти счётчики относятся к текущей партии и не должны переживать обнуление.
+ */
+function resetScoresAfterGoldenKon(state: GameState, reason: string): void {
+  for (const player of state.players) {
+    player.score = 0;
+    player.bolts = 0;
+    player.writeOffs = 0;
+    player.penalties = 0;
+    player.isOnBarrel = false;
+    player.barrelAttempts = 0;
+    player.barrelSlides = 0;
+    player.marriagePoints = 0;
+    player.marriageSuit = undefined;
+    player.aceMarriageAwarded = false;
+    player.aceMarriagePoints = 0;
+  }
+
+  addLog(state, {
+    playerId: undefined,
+    action: 'GOLDEN_KON_RESET',
+    data: {
+      reason,
+      cycle: state.goldenKonCycles,
+      rounds: state.rules.goldenKonRounds ?? 3,
+    },
+    description: `Golden Kon: ${reason} — all scores, bolts and write-offs reset to 0`
+  });
+}
+
 /**
  * Сколько раз подряд разрешено пересдавать, прежде чем сдаться
  * (защита от бесконечного цикла при «неудачном» генераторе).
@@ -161,6 +242,7 @@ function resetForNewDeal(state: GameState): void {
   state.tricks = [];
   state.currentTrick = [];
   state.trumpSuit = null;
+  state.trumpDeclarerId = null;
   state.bid = 0;
   state.bidderId = null;
   state.passCount = 0;
@@ -181,6 +263,7 @@ function dealOnce(state: GameState): void {
     player.marriagePoints = 0;
     player.marriageSuit = undefined;
     player.aceMarriageAwarded = false;
+    player.aceMarriagePoints = 0;
   });
 
   state.talon = talon;
@@ -238,7 +321,10 @@ function dealWithRedeals(state: GameState): number {
 /** Начало торгов после раздачи. */
 function beginBidding(state: GameState): void {
   state.phase = GamePhase.BIDDING;
-  state.players.forEach((p) => { p.aceMarriageAwarded = false; });
+  state.players.forEach((p) => {
+    p.aceMarriageAwarded = false;
+    p.aceMarriagePoints = 0;
+  });
 
   // Раздающий неявно заказывает 100 — торг начинает игрок после него.
   if (state.rules.dealerOpensAt100) {
@@ -273,19 +359,17 @@ export function startGame(gameState: GameState): GameState {
 
   resetForNewDeal(newState);
 
-  // Check for Golden Kon (first N rounds, points multiplied)
+  // Золотой кон: первый цикл стартует при первом запуске партии.
+  // Дальше активность ведётся полями состояния, а не номером раунда —
+  // это позволяет перезапускать золотой кон после обнуления счёта.
   const goldenKonOn = newState.rules.goldenKonEnabled ?? newState.rules.goldenKonFirst3Rounds;
-  const goldenKonRounds = newState.rules.goldenKonRounds ?? 3;
-  if (goldenKonOn && newState.roundNumber <= goldenKonRounds) {
-    newState.goldenKon = true;
-    addLog(newState, {
-      playerId: undefined,
-      action: 'GOLDEN_KON',
-      data: { round: newState.roundNumber, multiplier: newState.rules.goldenKonMultiplier ?? 2 },
-      description: 'Golden Kon active for this round!'
-    });
-  } else {
+  if (goldenKonOn && (newState.goldenKonCycles ?? 0) === 0) {
+    startGoldenKonCycle(newState);
+  }
+
+  if (!goldenKonOn || !newState.goldenKon) {
     newState.goldenKon = false;
+    newState.goldenKonRound = 0;
   }
 
   // Раздаём с автоматическими пересдачами (4 девятки / меньше 14 очков).
@@ -326,8 +410,13 @@ function recordBidAction(
 
 /**
  * Сумма очков марьяжей на руке (для предела торгов 120 + марьяжи).
+ * Если включён тузовый марьяж и на руке все четыре туза, его очки
+ * тоже учитываются при торге и заказе.
  */
-export function marriagePointsInHand(hand: { suit: string; rank: string }[]): number {
+export function marriagePointsInHand(
+  hand: { suit: string; rank: string }[],
+  aceMarriage: RuleSet['aceMarriage'] = 'off'
+): number {
   const suits: Suit[] = ['hearts', 'diamonds', 'clubs', 'spades'];
   let total = 0;
   for (const suit of suits) {
@@ -335,6 +424,9 @@ export function marriagePointsInHand(hand: { suit: string; rank: string }[]): nu
     const hasK = cards.some(c => c.rank === 'K');
     const hasQ = cards.some(c => c.rank === 'Q');
     if (hasK && hasQ) total += getMarriagePoints(suit);
+  }
+  if (aceMarriage !== 'off' && hand.filter(c => c.rank === 'A').length === 4) {
+    total += ACE_MARRIAGE_POINTS;
   }
   return total;
 }
@@ -359,7 +451,7 @@ export function placeBid(gameState: GameState, playerId: string, amount: number)
   const player = gameState.players[playerIndex];
   // Предел торгов: 120 + сумма марьяжей на руках (если включено правилом).
   const handMaxBid = gameState.rules.limitBidToMarriages
-    ? 120 + marriagePointsInHand(player.hand)
+    ? 120 + marriagePointsInHand(player.hand, gameState.rules.aceMarriage)
     : 200;
   const validation = isValidBid(gameState.bid, amount, gameState.rules.biddingStep, player.score, handMaxBid);
 
@@ -681,34 +773,43 @@ export function playCard(gameState: GameState, playerId: string, card: any): Gam
   // Remove card from player's hand
   player.hand = removeCardFromHand(player.hand, card);
 
-  // Туз-марьяж (настройка): 200 очков за тузы.
-  if (card.rank === 'A' && newState.rules.aceMarriage !== 'off' && !player.aceMarriageAwarded) {
+  // Туз-марьяж (настройка): 200 очков за тузы. Как и обычный марьяж,
+  // бонус недоступен до первой взятки (если не включено marriageFromFirstTrick)
+  // и идёт в очки раздачи, а не сразу в общий счёт, иначе не учитывается
+  // при выполнении заказа.
+  const aceMarriageTimingOk = newState.rules.marriageFromFirstTrick ||
+    (player.tricksWon ?? 0) > 0;
+  if (card.rank === 'A' && newState.rules.aceMarriage !== 'off' &&
+      aceMarriageTimingOk && !player.aceMarriageAwarded) {
     const playedBefore = [...newState.tricks.flatMap(t => t.cards), ...newState.currentTrick]
       .filter((c: any) => c.playerId === playerId && c.card?.rank === 'A').length;
     const handAces = player.hand.filter((c: any) => c.rank === 'A').length;
     const totalAces = playedBefore + handAces + 1; // +1 — карта, которую играем сейчас
     const isFirstCardOfTrick = newState.currentTrick.length === 0;
+    // Множитель золотого кона применяется один раз при подсчёте раунда.
+    const acePoints = ACE_MARRIAGE_POINTS;
 
     if (newState.rules.aceMarriage === 'firstAce200' && totalAces === 4 && isFirstCardOfTrick) {
       player.aceMarriageAwarded = true;
-      player.score += 200;
+      player.aceMarriagePoints = (player.aceMarriagePoints ?? 0) + acePoints;
       addLog(newState, {
         playerId,
         action: 'ACE_MARRIAGE',
-        data: { points: 200 },
-        description: `${player.nickname} played the first of 4 aces: +200`
+        data: { points: acePoints, goldenKon: newState.goldenKon },
+        description: `${player.nickname} played the first of 4 aces: +${acePoints}`
       });
     }
 
     if (newState.rules.aceMarriage === 'fourthAceTrump200' && playedBefore === 3) {
       player.aceMarriageAwarded = true;
-      player.score += 200;
+      player.aceMarriagePoints = (player.aceMarriagePoints ?? 0) + acePoints;
       newState.trumpSuit = card.suit;
+      newState.trumpDeclarerId = playerId;
       addLog(newState, {
         playerId,
         action: 'ACE_MARRIAGE',
-        data: { points: 200, trump: card.suit },
-        description: `${player.nickname} played the 4th ace: +200, trump is ${card.suit}`
+        data: { points: acePoints, trump: card.suit, goldenKon: newState.goldenKon },
+        description: `${player.nickname} played the 4th ace: +${acePoints}, trump is ${card.suit}`
       });
     }
   }
@@ -829,6 +930,8 @@ export function scoreRound(gameState: GameState): GameState {
     
   // Calculate points for each player
   const playerPoints = new Map<string, number>();
+  // Очки со взяток до округления — по ним считаются болты.
+  const playerRawPoints = new Map<string, number>();
     
   for (const player of newState.players) {
     let totalPoints = 0;
@@ -839,7 +942,23 @@ export function scoreRound(gameState: GameState): GameState {
         totalPoints += trick.points;
       }
     }
-        
+    playerRawPoints.set(player.id, totalPoints);
+
+    // Бонус тузового марьяжа — часть очков раздачи, поэтому участвует
+    // в проверке заказа. Множитель золотого кона применяется ниже один раз
+    // ко всем очкам раунда.
+    const aceBonus = player.aceMarriagePoints ?? 0;
+    if (aceBonus) {
+      totalPoints += aceBonus;
+      player.aceMarriagePoints = 0;
+      addLog(newState, {
+        playerId: player.id,
+        action: 'ACE_MARRIAGE_SCORED',
+        data: { points: aceBonus },
+        description: `${player.nickname}'s ace marriage adds ${aceBonus} to the round score`
+      });
+    }
+
     // Round to nearest 5 for non-bidder if rule enabled
     if (newState.rules.roundTo5ForNonBidder && player.id !== newState.bidderId) {
       totalPoints = Math.round(totalPoints / 5) * 5;
@@ -877,6 +996,17 @@ export function scoreRound(gameState: GameState): GameState {
   const bidderPoints = playerPoints.get(newState.bidderId!) || 0;
   const bidMade = bidderPoints >= newState.bid;
   const exactBid = bidderPoints === newState.bid; // For some rules
+
+  // Для золотого кона важно, выполнил ли заказчик свой заказ хотя бы раз.
+  if (newState.goldenKon && bidMade) {
+    newState.goldenKonSuccess = true;
+    addLog(newState, {
+      playerId: newState.bidderId ?? undefined,
+      action: 'GOLDEN_KON_SUCCESS',
+      data: { round: newState.goldenKonRound, bid: newState.bid },
+      description: `Golden Kon: the bidder made the order (${newState.bid})`
+    });
+  }
     
   // Golden kon multiplies both gains and losses.
   const goldenMultiplier = newState.goldenKon
@@ -905,26 +1035,54 @@ export function scoreRound(gameState: GameState): GameState {
       player.score += points * goldenMultiplier;
     }
 
-    // Болты: розыгрыш без единого очка. Штраф начисляем позже —
-    // на бочке третий болт считается скатыванием, а не отдельным штрафом.
-    if (points === 0) {
-      player.bolts = (player.bolts ?? 0) + 1;
+    // Болты: розыгрыш без единого очка со взяток. Счётчик накопительный —
+    // набранные в следующих раундах очки его НЕ обнуляют. Сбрасывается
+    // только штрафом (третий болт → −120). На бочке третий болт — скатывание.
+    // Во время золотого кона один болт считается за два.
+    const boltRule = newState.rules.boltAfter3Zeros ?? 'any';
+    const rawPoints = playerRawPoints.get(player.id) ?? 0;
+    if (boltRule !== 'none' && rawPoints === 0) {
+      const boltIncrement = newState.goldenKon ? 2 : 1;
+      player.bolts = (player.bolts ?? 0) + boltIncrement;
       addLog(newState, {
         playerId: player.id,
         action: 'BOLT',
-        data: { bolts: player.bolts },
-        description: `${player.nickname} got a bolt! (${player.bolts} total)`
+        data: { bolts: player.bolts, increment: boltIncrement, goldenKon: newState.goldenKon },
+        description: `${player.nickname} got ${boltIncrement} bolt(s)! (${player.bolts} total)`
       });
-      if (player.bolts >= 3 && newState.rules.boltAfter3Zeros !== 'none') {
+      if (player.bolts >= 3) {
         boltTriggered.add(player.id);
         player.bolts = 0;
       }
-    } else if ((newState.rules.boltAfter3Zeros ?? 'consecutive') === 'consecutive') {
-      // При «3 подряд» любой набранный очко сбрасывает серию.
-      player.bolts = 0;
     }
+  }
 
-    // 555 / −555 — обнуление счёта.
+  // Штраф за третий болт — только вне бочки (на бочке это скатывание).
+  // Начисляем до входа на бочку: игрок с третьим болтом не должен
+  // «приземлиться» на порог уже после штрафа.
+  for (const id of boltTriggered) {
+    if (wasOnBarrel.has(id)) continue;
+    const player = newState.players.find((p) => p.id === id);
+    if (!player) continue;
+    // Во время золотого кона штраф за болты тоже удваивается.
+    const penalty = (newState.rules.boltPenalty ?? 120) * goldenMultiplier;
+    player.score -= penalty;
+    addLog(newState, {
+      playerId: player.id,
+      action: 'THREE_BOLTS',
+      data: { penalty, goldenKon: newState.goldenKon },
+      description: `${player.nickname} has 3 bolts: ${-penalty} points`
+    });
+  }
+
+  // Бочка: применяется после начисления очков.
+  applyBarrelRules(newState, playerPoints, {
+    boltTriggered,
+    failedBidderId: bidMade ? undefined : newState.bidderId ?? undefined,
+  });
+
+  // 555 / −555 — обнуление счёта после всех начислений и штрафов.
+  for (const player of newState.players) {
     if (newState.rules.resetAt555 && player.score === 555) {
       addLog(newState, {
         playerId: player.id,
@@ -943,27 +1101,6 @@ export function scoreRound(gameState: GameState): GameState {
       });
       player.score = 0;
     }
-  }
-
-  // Бочка: применяется после начисления очков.
-  applyBarrelRules(newState, playerPoints, {
-    boltTriggered,
-    failedBidderId: bidMade ? undefined : newState.bidderId ?? undefined,
-  });
-
-  // Штраф за третий болт — только вне бочки (на бочке это скатывание).
-  for (const id of boltTriggered) {
-    if (wasOnBarrel.has(id)) continue;
-    const player = newState.players.find((p) => p.id === id);
-    if (!player) continue;
-    const penalty = newState.rules.boltPenalty ?? 120;
-    player.score -= penalty;
-    addLog(newState, {
-      playerId: player.id,
-      action: 'THREE_BOLTS',
-      data: { penalty },
-      description: `${player.nickname} has 3 bolts: ${-penalty} points`
-    });
   }
 
   addLog(newState, {
@@ -998,6 +1135,11 @@ export interface BarrelContext {
   boltTriggered?: Set<string>;
   /** Заказчик, не выполнивший свой заказ в этом розыгрыше. */
   failedBidderId?: string;
+  /**
+   * Игроки на бочке, которых уже обработал вызывающий код
+   * (например, при росписи): не трогаем их счёт и попытки повторно.
+   */
+  skipBarrelPlayers?: Set<string>;
 }
 
 /**
@@ -1057,10 +1199,12 @@ export function applyBarrelRules(
   const attemptsLimit = state.rules.barrelAttempts ?? 3;
   const knockPenalty = state.rules.barrelKnockOffPenalty ?? 0;
   const boltTriggered = ctx.boltTriggered ?? new Set<string>();
+  const skipBarrelPlayers = ctx.skipBarrelPlayers ?? new Set<string>();
 
   // 1. Кто уже на бочке.
   for (const player of state.players) {
     if (!player.isOnBarrel) continue;
+    if (skipBarrelPlayers.has(player.id)) continue;
 
     const isBidder = player.id === state.bidderId;
     const ownBidOk = !state.rules.barrelRequireOwnBid || isBidder;
@@ -1148,6 +1292,48 @@ export function applyBarrelRules(
  * Проверка конца игры и переход к следующему раунду (общая для подсчёта и росписи).
  */
 function advanceToNextRound(newState: GameState): GameState {
+  // Золотой кон: завершаем цикл после последней раздачи. Если за весь
+  // цикл никто из заказчиков не выполнил заказ, по настройке создателя
+  // либо обнуляем счёт и продолжаем обычную игру, либо начинаем
+  // золотой кон заново. Обнуление должно произойти до проверки победы.
+  if (newState.goldenKon) {
+    const rounds = newState.rules.goldenKonRounds ?? 3;
+    const currentRound = newState.goldenKonRound ?? 1;
+
+    if (currentRound >= rounds) {
+      const resolution = newState.rules.goldenKonResolution ?? 'normal';
+      const failed = !newState.goldenKonSuccess;
+
+      if (failed && (resolution === 'resetContinue' || resolution === 'resetRestart')) {
+        resetScoresAfterGoldenKon(
+          newState,
+          `no bid was made in ${rounds} golden-kon rounds`
+        );
+
+        if (resolution === 'resetRestart') {
+          startGoldenKonCycle(newState);
+        } else {
+          endGoldenKon(newState, 'reset');
+        }
+      } else {
+        endGoldenKon(newState, failed ? 'normal' : 'success');
+      }
+    } else {
+      newState.goldenKonRound = currentRound + 1;
+      addLog(newState, {
+        playerId: undefined,
+        action: 'GOLDEN_KON',
+        data: {
+          cycle: newState.goldenKonCycles,
+          round: newState.goldenKonRound,
+          rounds,
+          multiplier: newState.rules.goldenKonMultiplier ?? 2,
+        },
+        description: `Golden Kon active (round ${newState.goldenKonRound}/${rounds})`
+      });
+    }
+  }
+
   const scores = newState.players.map(p => p.score);
   const gameOver = isGameOver(scores, newState.rules.need1005ToWin);
 
@@ -1181,6 +1367,8 @@ function advanceToNextRound(newState: GameState): GameState {
 /**
  * Роспись (write-off): заказчик отказывается от игры до сноса карт.
  * Соперники получают половину заказа (или 60), заказчик теряет заказ.
+ * Счётчик росписей — на всю партию: за лимитную (третью) начисляется
+ * штраф, после чего расписываться нельзя до конца партии.
  */
 export function writeOff(gameState: GameState, playerId: string): GameState {
   if (gameState.phase !== GamePhase.GIVE_CARDS && gameState.phase !== GamePhase.DECLARE_FINAL_BID) {
@@ -1196,42 +1384,89 @@ export function writeOff(gameState: GameState, playerId: string): GameState {
   const newState = { ...gameState };
   const bidder = newState.players.find(p => p.id === playerId)!;
   const bid = newState.bid;
+  const rules = newState.rules;
 
-  const limit = newState.rules.writeOffLimit ?? 0;
-  bidder.writeOffs = (bidder.writeOffs ?? 0) + 1;
+  const limit = rules.writeOffLimit ?? 0;
+  const used = bidder.writeOffs ?? 0;
+  // Во время золотого кона одна роспись идёт в счёт как две.
+  const writeOffIncrement = newState.goldenKon ? 2 : 1;
 
-  // Штраф за исчерпание лимита росписей.
+  // Лимит росписей — на всю партию. Если прибавка на золотом кону
+  // выводит за лимит, расписаться уже нельзя.
+  if (limit > 0 && used + writeOffIncrement > limit) {
+    throw new Error('Write-off limit reached for this game');
+  }
+  bidder.writeOffs = used + writeOffIncrement;
+  const writeOffCount = bidder.writeOffs;
+
+  // Штраф за лимитную (третью) роспись. Счётчик НЕ обнуляется:
+  // росписи суммируются за партию, после штрафа роспись запрещена.
   let penalty = 0;
   if (limit > 0 && bidder.writeOffs >= limit) {
-    penalty = newState.rules.writeOffThirdPenalty ?? 0;
+    penalty = rules.writeOffThirdPenalty ?? 0;
   }
 
-  // Заказчик: заказ вычитается (по настройке).
-  if (newState.rules.writeOffBidderPays) {
-    bidder.score -= bid;
-  }
-  if (penalty > 0) {
-    bidder.score -= penalty;
-  }
+  // Во время золотого кона роспись удваивается: и доля соперников,
+  // и штраф, и вычет заказа у расписавшегося.
+  const goldenMultiplier = goldenKonMultiplierFor(newState);
+  penalty *= goldenMultiplier;
 
-  // Третья роспись на бочке — это скатывание (штраф уже учтён выше).
-  if (penalty > 0 && bidder.isOnBarrel) {
-    slideOffBarrel(newState, bidder, 'third write-off');
-  }
-
-  // Соперники получают долю заказа.
-  const opponents = newState.players.filter(p => p.id !== playerId);
-  const share = newState.rules.writeOffOpponentsGet === '60'
+  // Доля соперников: половина заказа, округлённая вверх до 5.
+  // Например, при росписи 105 соперники получают 55, а не 52.
+  const share = (rules.writeOffOpponentsGet === '60'
     ? 60
-    : Math.floor(bid / 2);
+    : Math.ceil(bid / 2 / 5) * 5) * goldenMultiplier;
+
+  const barrelEnabled = rules.barrelEnabled;
+  const threshold = rules.barrelAt;
+  const attemptsLimit = rules.barrelAttempts ?? 3;
+  const barrelHandled = new Set<string>();
+
+  // Заказчик: на бочке его счёт не меняется (кроме скатывания после
+  // исчерпания попыток или третьей росписи).
+  if (barrelEnabled && bidder.isOnBarrel) {
+    barrelHandled.add(bidder.id);
+    bidder.score = threshold;
+    bidder.barrelAttempts = (bidder.barrelAttempts ?? 0) + 1;
+
+    const slideReason = bidder.barrelAttempts >= attemptsLimit
+      ? `${attemptsLimit} failed rounds`
+      : penalty > 0 ? 'third write-off' : null;
+    if (slideReason) {
+      slideOffBarrel(newState, bidder, slideReason);
+    }
+  } else {
+    if (rules.writeOffBidderPays) {
+      bidder.score -= bid * goldenMultiplier;
+    }
+    if (penalty > 0) {
+      bidder.score -= penalty;
+    }
+  }
+
+  // Соперники получают долю заказа. Игроки на бочке долю не получают:
+  // их счёт остаётся на пороге, и попытка НЕ расходуется — они в этом
+  // раунде не играли (роспись сделал другой игрок).
+  const opponents = newState.players.filter(p => p.id !== playerId);
   for (const opp of opponents) {
-    opp.score += share;
+    if (barrelEnabled && opp.isOnBarrel) {
+      barrelHandled.add(opp.id);
+      opp.score = threshold;
+    } else {
+      opp.score += share;
+    }
+  }
+
+  // Новые игроки могли дойти до порога за счёт доли — вводим их на бочку.
+  // Уже обработанных игроков на бочке не трогаем повторно.
+  if (barrelEnabled) {
+    applyBarrelRules(newState, new Map(), { skipBarrelPlayers: barrelHandled });
   }
 
   addLog(newState, {
     playerId,
     action: 'WRITE_OFF',
-    data: { bid, share, penalty, count: bidder.writeOffs },
+    data: { bid, share, penalty, count: writeOffCount, increment: writeOffIncrement, goldenKon: newState.goldenKon, multiplier: goldenMultiplier },
     description: `${bidder.nickname} wrote off the round (bid ${bid}); opponents get ${share} each` +
       (penalty ? `, penalty ${-penalty}` : '')
   });
@@ -1239,7 +1474,7 @@ export function writeOff(gameState: GameState, playerId: string): GameState {
   saveReplayEvent(newState.id, {
     timestamp: Date.now(),
     action: 'WRITE_OFF',
-    data: { bidderId: playerId, bid, share, penalty },
+    data: { bidderId: playerId, bid, share, penalty, goldenKon: newState.goldenKon },
     gameStateSnapshot: { ...newState }
   });
 
@@ -1262,7 +1497,10 @@ export function getValidActions(gameState: GameState, playerId: string): AnyGame
       if (playerIndex === gameState.currentPlayerIndex) {
         // Can bid or pass
         const minBid = Math.max(100, gameState.bid + gameState.rules.biddingStep);
-        for (let bid = minBid; bid <= 200; bid += gameState.rules.biddingStep) {
+        const maxBid = gameState.rules.limitBidToMarriages
+          ? 120 + marriagePointsInHand(player.hand, gameState.rules.aceMarriage)
+          : 200;
+        for (let bid = minBid; bid <= maxBid; bid += gameState.rules.biddingStep) {
           if (player.score > -120 || bid === 100) { // Dark bid rule
             actions.push({ type: 'BID', playerId, timestamp: Date.now(), amount: bid });
           }
@@ -1395,6 +1633,7 @@ export function declareMarriage(
   
   // Declare this suit as new trump (replaces previous trump)
   newState.trumpSuit = suit as Suit;
+  newState.trumpDeclarerId = playerId;
     
   addLog(newState, {
     playerId,

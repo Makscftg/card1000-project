@@ -153,7 +153,7 @@ export function estimateHandPower(
   const marriages = marriagePointsOf(hand) * 0.8;
   // Четыре туза дают 200 по правилу тузового марьяжа.
   const aces = hand.filter((c) => c.rank === 'A').length;
-  const aceBonus = aceMarriage !== 'off' && aces === 4 ? 160 : 0;
+  const aceBonus = aceMarriage !== 'off' && aces === 4 ? 200 : 0;
   const talonGain = 12; // прикуп: +3 карты и снос двух слабых
   return own + marriages + aceBonus + talonGain;
 }
@@ -169,8 +169,12 @@ export function chooseBid(
   samples: number = bidSamples
 ): number | null {
   const step = state.rules.biddingStep || 5;
+  const aceBonus = state.rules.aceMarriage !== 'off' &&
+    player.hand.filter((c) => c.rank === 'A').length === 4
+    ? 200
+    : 0;
   const maxByMarriage = state.rules.limitBidToMarriages
-    ? 120 + marriagePointsOf(player.hand)
+    ? 120 + marriagePointsOf(player.hand) + aceBonus
     : 200;
 
   // При счёте −120 и ниже торговаться нельзя (тёмная ставка).

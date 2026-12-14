@@ -622,7 +622,8 @@
   position: absolute;
   z-index: 6;
   left: 50%;
-  top: 47%;
+  /* Центр свободной части стола над планкой (планка 142 px + отступ 12 px). */
+  top: calc(50% - 77px);
   transform: translate(-50%, -50%);
   display: grid;
   grid-template-columns: repeat(2, auto);
@@ -630,7 +631,7 @@
     "left right"
     "me me";
   justify-items: center;
-  gap: 8px 12px;
+  gap: 10px 14px;
 }
 
 .tt-slot-left { grid-area: left; }
@@ -638,8 +639,8 @@
 .tt-slot-me { grid-area: me; }
 
 .tt-slot {
-  width: 118px;
-  padding: 5px 5px 4px;
+  width: 126px;
+  padding: 6px 6px 5px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.07);
   background: rgba(3, 14, 10, 0.3);
@@ -694,8 +695,8 @@
 }
 
 .tt-slot-card {
-  width: 66px;
-  height: 92px;
+  width: 92px;
+  height: 130px;
   border-radius: 9px;
   display: grid;
   place-items: center;
@@ -714,10 +715,35 @@
   background: transparent;
 }
 
+/* Карта в центре — того же размера, что и карта в руке. */
 .tt-slot-card > .tt-card {
-  width: 66px;
-  height: 92px;
+  width: 92px;
+  height: 130px;
   animation: tt-card-in 200ms ease both;
+}
+
+.tt-slot-card > .tt-card .tt-corner {
+  left: 8px;
+  top: 7px;
+}
+
+.tt-slot-card > .tt-card .tt-corner-b {
+  left: auto;
+  top: auto;
+  right: 8px;
+  bottom: 7px;
+}
+
+.tt-slot-card > .tt-card .tt-corner b {
+  font-size: 19px;
+}
+
+.tt-slot-card > .tt-card .tt-corner i {
+  font-size: 15px;
+}
+
+.tt-slot-card > .tt-card .tt-big-suit {
+  font-size: 44px;
 }
 
 @keyframes tt-card-in {
@@ -910,6 +936,12 @@
 .tt-bid-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.tt-bid-btn.is-on {
+  border-color: rgba(216, 180, 106, 0.7);
+  background: rgba(216, 180, 106, 0.18);
+  color: var(--tt-gold-2);
 }
 
 .tt-bid-pass {
@@ -1140,6 +1172,20 @@
   z-index: 1;
 }
 
+/* Кнопки наследуют сброс .tt-root button (background: none), поэтому
+   руке нужен явный белый фон — иначе карты не читаются. */
+.tt-root .tt-hand-card {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.92), transparent 28%),
+    linear-gradient(160deg, #fffdf7, #f2eee3);
+  border: 1px solid rgba(20, 24, 20, 0.12);
+  color: #171a18;
+}
+
+.tt-hand-card.is-suit-start {
+  margin-left: 14px;
+}
+
 .tt-hand-card .tt-corner {
   left: 8px;
   top: 7px;
@@ -1189,7 +1235,7 @@
 }
 
 .tt-hand-card.is-locked {
-  opacity: 0.55;
+  opacity: 0.82;
   cursor: default;
 }
 
@@ -1286,9 +1332,17 @@
 
 .tt-standing {
   display: grid;
-  grid-template-columns: 24px 1fr auto;
+  grid-template-columns: 14px 24px 1fr auto;
   align-items: center;
   gap: 8px;
+}
+
+.tt-stand-place {
+  text-align: center;
+  color: var(--tt-muted-2);
+  font-size: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .tt-stand-avatar {
@@ -1431,6 +1485,105 @@
   background: rgba(216, 180, 106, 0.1);
   font-weight: 650;
 }
+
+/* Маркеры бочек / болтов / росписей в ячейках игроков.
+   Каждая группа имеет фиксированную ширину — счёт стоит одной колонкой
+   вне зависимости от того, есть значки в строке или нет. */
+.tt-rounds-table.tt-rm th:first-child,
+.tt-rounds-table.tt-rm td:first-child {
+  width: 20px;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+.tt-rounds-table.tt-rm td {
+  padding: 3px 3px;
+  vertical-align: middle;
+}
+
+.tt-rm-cell {
+  --tt-biw: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1px;
+  min-height: 25px;
+}
+
+.tt-rm-barrels {
+  flex: 0 0 calc(var(--tt-bm, 3) * var(--tt-biw) + (var(--tt-bm, 3) - 1) * 1px);
+  min-width: 0;
+  display: flex;
+  gap: 1px;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.tt-rm-barrel {
+  width: var(--tt-biw);
+  height: 8px;
+  display: block;
+  flex: 0 0 auto;
+  color: #c58bff;
+}
+
+.tt-rm-barrel.is-dim {
+  opacity: 0.45;
+}
+
+.tt-rm-score {
+  flex: 0 0 32px;
+  min-width: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tt-rm-after {
+  flex: 0 0 23px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1px;
+}
+
+.tt-rm-bolts {
+  flex: 0 0 7px;
+  min-width: 0;
+  height: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.tt-rm-bolt {
+  display: block;
+  width: 7px;
+  height: 8px;
+  line-height: 8px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #f0b45a;
+  text-align: center;
+}
+
+.tt-rm-bolt.is-r { transform: rotate(90deg); }
+.tt-rm-bolt.is-l { transform: rotate(-90deg); }
+
+.tt-rm-wo {
+  flex: 0 0 15px;
+  min-width: 0;
+  font-size: 8px;
+  line-height: 1;
+  color: #79a9ff;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tt-rm-wo b { font-size: 9px; font-weight: 800; }
+.tt-rm-wo sup { font-size: 7px; }
+.tt-rm-wo span { font-size: 7px; opacity: 0.85; }
 
 .tt-empty {
   padding: 16px 4px;
@@ -1619,17 +1772,47 @@
   }
 
   .tt-zones {
-    top: 46%;
+    gap: 9px 13px;
   }
 
   .tt-slot {
-    width: 110px;
+    width: 116px;
+    padding: 5px 6px 4px;
+    gap: 3px;
+  }
+
+  .tt-slot-tag {
+    min-height: 8px;
   }
 
   .tt-slot-card,
   .tt-slot-card > .tt-card {
-    width: 60px;
-    height: 84px;
+    width: 82px;
+    height: 118px;
+  }
+
+  .tt-slot-card > .tt-card .tt-corner {
+    left: 8px;
+    top: 7px;
+  }
+
+  .tt-slot-card > .tt-card .tt-corner-b {
+    left: auto;
+    top: auto;
+    right: 8px;
+    bottom: 7px;
+  }
+
+  .tt-slot-card > .tt-card .tt-corner b {
+    font-size: 17px;
+  }
+
+  .tt-slot-card > .tt-card .tt-corner i {
+    font-size: 14px;
+  }
+
+  .tt-slot-card > .tt-card .tt-big-suit {
+    font-size: 38px;
   }
 
   .tt-seat {
@@ -1861,8 +2044,20 @@
 
   .tt-slot-card,
   .tt-slot-card > .tt-card {
-    width: 64px;
-    height: 90px;
+    width: 74px;
+    height: 106px;
+  }
+
+  .tt-slot-card > .tt-card .tt-corner b {
+    font-size: 17px;
+  }
+
+  .tt-slot-card > .tt-card .tt-corner i {
+    font-size: 14px;
+  }
+
+  .tt-slot-card > .tt-card .tt-big-suit {
+    font-size: 34px;
   }
 
   .tt-bid-zone {
@@ -1944,6 +2139,20 @@
   }
 
   .tt-hand-card .tt-big-suit {
+    font-size: 28px;
+  }
+
+  .tt-slot-card,
+  .tt-slot-card > .tt-card {
+    width: 66px;
+    height: 96px;
+  }
+
+  .tt-slot-card > .tt-card .tt-corner b {
+    font-size: 15px;
+  }
+
+  .tt-slot-card > .tt-card .tt-big-suit {
     font-size: 28px;
   }
 
