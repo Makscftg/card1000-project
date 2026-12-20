@@ -177,8 +177,16 @@ export function chooseBid(
     ? 120 + marriagePointsOf(player.hand) + aceBonus
     : 200;
 
-  // При счёте −120 и ниже торговаться нельзя (тёмная ставка).
-  if (player.score <= -120) return null;
+  // При счёте −120 и ниже движок разрешает только тёмную ставку ровно 100
+  // и только когда ставка ещё не сделана. Пасовать сразу — ошибка: игрок
+  // навсегда застревает в пасе и не может выбраться из минуса.
+  if (player.score <= -120) {
+    if (state.bid !== 0) return null;
+    const darkPower = estimateHandPower(
+      player.hand, state.trumpSuit, state.rules.aceMarriage
+    );
+    return darkPower >= 100 - bidMargin ? 100 : null;
+  }
 
   const next = state.bid === 0 ? 100 : state.bid + step;
   if (next > maxByMarriage) return null;

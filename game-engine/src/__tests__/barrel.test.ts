@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createGameState, applyBarrelRules } from '../game-engine';
+import { chooseBid } from '../strategy';
 
 function barrelState() {
   const state = createGameState(
@@ -17,6 +18,50 @@ function barrelState() {
 }
 
 const zeroPoints = () => new Map([['a', 0], ['b', 0], ['c', 0]]);
+
+describe('bidding: dark bid at score <= -120', () => {
+  const makeState = (hand: any[]) => {
+    const state = createGameState('dark', [
+      { id: 'a', nickname: 'A' },
+      { id: 'b', nickname: 'B' },
+      { id: 'c', nickname: 'C' },
+    ]);
+    state.phase = 'bidding' as any;
+    state.bid = 0;
+    state.players[0].score = -200;
+    state.players[0].hand = hand;
+    return state;
+  };
+
+  it('bids 100 with a strong hand instead of passing forever', () => {
+    const hand = [
+      { suit: 'hearts', rank: 'A', value: 11 },
+      { suit: 'diamonds', rank: 'A', value: 11 },
+      { suit: 'clubs', rank: 'A', value: 11 },
+      { suit: 'spades', rank: 'A', value: 11 },
+      { suit: 'hearts', rank: '10', value: 10 },
+      { suit: 'diamonds', rank: '10', value: 10 },
+      { suit: 'clubs', rank: '10', value: 10 },
+      { suit: 'spades', rank: '10', value: 10 },
+    ];
+    const state = makeState(hand);
+    expect(chooseBid(state, state.players[0])).toBe(100);
+  });
+
+  it('passes with a weak hand', () => {
+    const hand = [
+      { suit: 'hearts', rank: '9', value: 0 },
+      { suit: 'diamonds', rank: '9', value: 0 },
+      { suit: 'clubs', rank: '9', value: 0 },
+      { suit: 'spades', rank: 'J', value: 2 },
+      { suit: 'hearts', rank: 'J', value: 2 },
+      { suit: 'diamonds', rank: 'J', value: 2 },
+      { suit: 'clubs', rank: 'Q', value: 3 },
+    ];
+    const state = makeState(hand);
+    expect(chooseBid(state, state.players[0])).toBeNull();
+  });
+});
 
 describe('barrel: simultaneous entry', () => {
   it('counts a failed simultaneous entry as a slide for both players', () => {
