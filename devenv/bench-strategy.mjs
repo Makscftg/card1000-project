@@ -227,7 +227,7 @@ console.log('стратегия'.padEnd(16), 'соперники', 'побед'.
 for (const [name, st] of Object.entries(stats)) {
   const winRate = st.games ? (100 * st.wins / st.games).toFixed(1) : '0';
   const avg = st.games ? Math.round(st.scoreSum / st.games) : 0;
-  const bidRate = !process.env.ONE_ROUND && st.bids ? `${Math.round(100 * st.bidsMade / st.bids)}%` : '—';
+  const bidRate = st.bids ? `${Math.round(100 * st.bidsMade / st.bids)}%` : '—';
   console.log(
     STRATEGIES[name].label.padEnd(16),
     `соперники=${(st.allowed / st.games).toFixed(1)}`,
