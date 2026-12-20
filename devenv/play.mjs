@@ -36,7 +36,7 @@ import path from 'path';
 import net from 'net';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { chooseBid, chooseCard, chooseDiscard } from '../game-engine/dist/strategy.js';
+import { chooseBid, chooseCard, chooseDiscard, chooseFinalBid } from '../game-engine/dist/strategy.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE = process.env.FRONTEND_URL || 'http://localhost:3000';
@@ -183,7 +183,7 @@ function saveLog() {
 // --------------------------------------------------------------------------
 const ACT_FN = `
 var CAP = arguments[0];
-var REC = arguments[5] || null;
+var REC = arguments[4] || null;
 function cardInfo(btn) {
   var t = (btn.textContent || '').replace(/\\s+/g, '');
   var m = t.match(/^(10|[9JQKA])([\u2665\u2666\u2663\u2660])/);
@@ -227,7 +227,10 @@ if (P === 'bidding') {
     })[0];
     if (recBtn) { click(recBtn); return out('bid', 'Bid ' + want); }
   }
-  // Сначала пробуем сделать допустимую ставку в пределах CAP.
+  // Стратегия сказала «пас» — пасуем, а не ставим минимальную ставку до CAP
+  // (иначе автопилот берёт заказы, которые не может выполнить, и уходит в минус).
+  if (REC && REC.type === 'pass') { forcePass = true; }
+  // Запасной путь (состояние из API недоступно): пробуем сделать допустимую ставку в пределах CAP.
   // Подписи кнопок: «Bid 105» (старый UI) или просто «105» (новый).
   var bidBtns = forcePass ? [] : buttons().filter(function (b) {
     var t = (b.textContent || '').trim();
@@ -469,7 +472,7 @@ function computeRecommendation(state) {
     case 'give_cards':
       return { type: 'discard', cards: chooseDiscard(me.hand, state.trumpSuit, 2) };
     case 'declare_final_bid':
-      return { type: 'final_bid', bid: state.bid };
+      return { type: 'final_bid', bid: chooseFinalBid(state, me) };
     case 'trick_playing': {
       const card = chooseCard(state, me);
       return card ? { type: 'card', card } : null;
