@@ -83,6 +83,9 @@ for (const name of new Set(layout)) {
 }
 
 function playGame(seats) {
+  // Отдельный поток для тасования, заново для каждой пары партий.
+  let deal = seed;
+  Math.random = () => (deal = (1664525 * deal + 1013904223) >>> 0) / 4294967296;
   const players = seats.map((name, i) => ({ id: `p${i + 1}`, nickname: `${name}#${i + 1}` }));
   let s = E.createGameState(`bench_${Math.random().toString(36).slice(2, 9)}`, players, {
     dealerOpensAt100: true,
@@ -99,9 +102,11 @@ function playGame(seats) {
   const realLog = console.log;
   console.log = () => {};
 
+  const firstRound = s.roundNumber;
   const countedTricks = new WeakSet();
   let guard = 0;
   while (s.status !== 'finished' && guard++ < 20000) {
+    if (process.env.ONE_ROUND && s.roundNumber !== firstRound) break;
     const cur = s.players[s.currentPlayerIndex];
     const seatIdx = s.players.findIndex((p) => p.id === cur.id);
     const strat = STRATEGIES[seats[seatIdx]];
@@ -169,6 +174,7 @@ function playGame(seats) {
     const st = stats[name];
     st.games++;
     st.scoreSum += p.score;
+    st.allowed = (st.allowed || 0) + s.players.reduce((sum, q) => sum + (q === p ? 0 : q.score), 0);
     if (p.id === winner.id) st.wins++;
   });
   return s;
@@ -179,20 +185,22 @@ for (let g = 0; g < GAMES; g++) {
   // Ротация мест, чтобы стратегии не зависели от позиции.
   const shift = g % layout.length;
   const seats = layout.map((_, i) => layout[(i + shift) % layout.length]);
+  seed = (SEED + Math.imul(g, 2654435761)) >>> 0;
   playGame(seats);
   if ((g + 1) % 10 === 0) {
     process.stdout.write(`  партий: ${g + 1}/${GAMES}\r`);
   }
 }
 
-console.log(`\nСтенд: ${GAMES} партий, ${Math.round((Date.now() - started) / 1000)} с\n`);
-console.log('стратегия'.padEnd(16), 'побед'.padStart(7), 'ср.счёт'.padStart(9), 'заказы'.padStart(9), 'браки'.padStart(7), 'бонусы'.padStart(7));
+console.log(`\nСтенд: ${GAMES} ${process.env.ONE_ROUND ? 'раундов' : 'партий'}, ${Math.round((Date.now() - started) / 1000)} с\n`);
+console.log('стратегия'.padEnd(16), 'соперники', 'побед'.padStart(7), 'ср.счёт'.padStart(9), 'заказы'.padStart(9), 'браки'.padStart(7), 'бонусы'.padStart(7));
 for (const [name, st] of Object.entries(stats)) {
   const winRate = st.games ? (100 * st.wins / st.games).toFixed(1) : '0';
   const avg = st.games ? Math.round(st.scoreSum / st.games) : 0;
-  const bidRate = st.bids ? `${Math.round(100 * st.bidsMade / st.bids)}%` : '—';
+  const bidRate = !process.env.ONE_ROUND && st.bids ? `${Math.round(100 * st.bidsMade / st.bids)}%` : '—';
   console.log(
     STRATEGIES[name].label.padEnd(16),
+    `соперники=${(st.allowed / st.games).toFixed(1)}`,
     `${winRate}%`.padStart(7),
     String(avg).padStart(9),
     bidRate.padStart(9),
