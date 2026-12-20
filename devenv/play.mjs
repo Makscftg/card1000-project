@@ -36,7 +36,7 @@ import path from 'path';
 import net from 'net';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
-import { chooseBid, chooseCard, chooseDiscard, chooseFinalBid } from '../game-engine/dist/strategy.js';
+import { chooseBid, chooseCard, chooseDiscard, chooseFinalBid, chooseMarriage } from '../game-engine/dist/strategy.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE = process.env.FRONTEND_URL || 'http://localhost:3000';
@@ -191,6 +191,12 @@ function cardInfo(btn) {
   var map = { '\u2665': 'hearts', '\u2666': 'diamonds', '\u2663': 'clubs', '\u2660': 'spades' };
   return { rank: m[1], suit: map[m[2]] };
 }
+function suitOfText(t) {
+  return t.indexOf('\u2665') >= 0 ? 'hearts'
+       : t.indexOf('\u2666') >= 0 ? 'diamonds'
+       : t.indexOf('\u2663') >= 0 ? 'clubs'
+       : t.indexOf('\u2660') >= 0 ? 'spades' : null;
+}
 function bodyText() { return (document.body.innerText || document.body.textContent || '').replace(/\\u00a0/g, ' '); }
 function phase() { var m = bodyText().match(/Phase:\\s*([a-z_]+)/); return m ? m[1] : null; }
 function roundNo() { var m = bodyText().match(/Round\\s*(\\d+)/); return m ? parseInt(m[1], 10) : null; }
@@ -325,6 +331,25 @@ if (P === 'declare_final_bid') {
 if (P === 'trick_playing') {
   var hand = buttons().filter(function (b) { return cardInfo(b) && !b.disabled; });
   if (!hand.length) { return out('wait', '\u0445\u043e\u0434 \u0431\u043e\u0442\u0430 (\u0432\u0437\u044f\u0442\u043a\u0430)'); }
+
+  // Марьяж должен обрабатываться ДО рекомендации карты: иначе ветка card
+  // перехватывает ход, и объявление брака становится недостижимым.
+  if (REC && REC.type === 'marriage' && REC.suit) {
+    // В текущем UI кнопки «Declare Marriage» нет: брак объявляется
+    // автоматически, когда мы ВЕДЁМ и ходим K или Q этой масти.
+    var mCards = hand.filter(function (b) {
+      var c = cardInfo(b);
+      return c && c.suit === REC.suit && (c.rank === 'K' || c.rank === 'Q');
+    });
+    mCards.sort(function (a, b) {
+      return (cardInfo(a).rank === 'K' ? 0 : 1) - (cardInfo(b).rank === 'K' ? 0 : 1);
+    });
+    if (mCards.length) {
+      var mc = cardInfo(mCards[0]);
+      click(mCards[0]);
+      return out('declare_marriage', mc.rank + ' ' + REC.suit);
+    }
+  }
 
   // Карта по стратегии (общая с ботами).
   if (REC && REC.type === 'card' && REC.card) {
@@ -464,22 +489,37 @@ function computeRecommendation(state) {
   const current = state.players[state.currentPlayerIndex];
   if (!current || current.id !== me.id) return null;
 
+  let rec = null;
   switch (state.phase) {
     case 'bidding': {
       const bid = chooseBid(state, me);
-      return bid === null ? { type: 'pass' } : { type: 'bid', bid };
+      rec = bid === null ? { type: 'pass' } : { type: 'bid', bid };
+      break;
     }
     case 'give_cards':
-      return { type: 'discard', cards: chooseDiscard(me.hand, state.trumpSuit, 2) };
+      rec = { type: 'discard', cards: chooseDiscard(me.hand, state.trumpSuit, 2) };
+      break;
     case 'declare_final_bid':
-      return { type: 'final_bid', bid: chooseFinalBid(state, me) };
+      rec = { type: 'final_bid', bid: chooseFinalBid(state, me) };
+      break;
     case 'trick_playing': {
-      const card = chooseCard(state, me);
-      return card ? { type: 'card', card } : null;
+      const suit = chooseMarriage(state, me);
+      rec = suit ? { type: 'marriage', suit } : null;
+      if (!rec) {
+        const card = chooseCard(state, me);
+        rec = card ? { type: 'card', card } : null;
+      }
+      break;
     }
     default:
-      return null;
+      break;
   }
+  if (process.env.DEBUG_REC) {
+    fs.appendFileSync('/tmp/opencode/rec-debug.log', JSON.stringify({
+      round: state.roundNumber, phase: state.phase, score: me.score, rec,
+    }) + '\n');
+  }
+  return rec;
 }
 
 // --------------------------------------------------------------------------
@@ -939,6 +979,9 @@ async function main() {
   try {
     await driver.executeScript(`window.__playMode = arguments[0];`, MODE);
     await driver.executeScript(`window.__writeOffMode = arguments[0];`, process.env.WRITE_OFF === '1');
+    // Брак объявляется frontend'ом автоматически при ходе K/Q — режим
+    // «вручную» оставляет кнопки-масти и ломает автопилот.
+    await driver.executeScript(`localStorage.setItem('marriageMode','auto');`);
   } catch {}
 
   await autoplay();
