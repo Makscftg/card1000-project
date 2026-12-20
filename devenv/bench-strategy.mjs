@@ -45,10 +45,26 @@ function randomLegalCard(state, player) {
   return valid[Math.floor(rng() * valid.length)] || null;
 }
 
+const { estimateBidMakeChance } = require('../game-engine/dist/bid-simulation.js');
+function testBid(s, p) {
+  const bid = S.chooseBid(s, p, 0);
+  if (process.env.BID24 !== '1' || bid === null) return bid;
+  const next = s.bid ? s.bid + (s.rules.biddingStep || 5) : 100;
+  const ceiling = S.estimateHandPower(p.hand, s.trumpSuit, s.rules.aceMarriage) - 10;
+  if (ceiling - next > 10) return bid;
+  const deal = Math.random;
+  try {
+    Math.random = rng;
+    const chance = estimateBidMakeChance(s, p, next, hand => S.chooseDiscard(hand, null, 2),
+      { samples: 24, policy: S.heuristicCard, rng });
+    return chance < 0.6 ? null : next;
+  } finally { Math.random = deal; }
+}
+
 const STRATEGIES = {
   sim: {
     label: `sim(${ROLLOUTS})`,
-    bid: (s, p) => S.chooseBid(s, p),
+    bid: testBid,
     card: (s, p) => S.chooseCard(s, p, ROLLOUTS),
     discard: (s, p) => S.chooseDiscard(p.hand, s.trumpSuit, 2),
     marriage: (s, p) => S.chooseMarriage(s, p),
@@ -116,7 +132,7 @@ function playGame(seats) {
       if (s.phase === 'bidding') {
         const bid = strat.bid(s, cur);
         if (bid === null) s = E.passBid(s, cur.id);
-        else { st.bids++; s = E.placeBid(s, cur.id, bid); }
+        else { s = E.placeBid(s, cur.id, bid); }
       } else if (s.phase === 'talon_open') {
         s = E.takeTalon(s, s.bidderId);
       } else if (s.phase === 'give_cards') {
@@ -134,7 +150,14 @@ function playGame(seats) {
         if (suit) { st.marriages++; s = E.declareMarriage(s, cur.id, suit); }
         const card = strat.card(s, s.players[s.currentPlayerIndex]);
         if (!card) break;
+        const bidder = seats[s.players.findIndex(p => p.id === s.bidderId)];
+        const round = s.roundNumber;
         s = E.playCard(s, s.players[s.currentPlayerIndex].id, card);
+        if (s.roundNumber !== round || s.status === 'finished') {
+          const result = s.logs.findLast(l => l.action === 'SCORE_ROUND');
+          stats[bidder].bids++;
+          if (result.data.bidMade) stats[bidder].bidsMade++;
+        }
         // Бонус брака считаем один раз на взятку.
         const lastTrick = s.tricks && s.tricks[s.tricks.length - 1];
         if (lastTrick && !countedTricks.has(lastTrick)) {
@@ -151,15 +174,6 @@ function playGame(seats) {
         break;
       }
 
-      // Засчитываем выполненный заказ в момент подсчёта.
-      const scored = s.logs && s.logs.find((l) => l.action === 'SCORE_ROUND' && l.data && l.data.bidMade !== undefined);
-      if (scored && !scored.__counted) {
-        scored.__counted = true;
-        const bidder = s.players.find((p) => p.id === s.bidderId);
-        const bIdx = s.players.findIndex((p) => p.id === s.bidderId);
-        const st2 = stats[seats[bIdx]];
-        if (st2) { if (scored.data.bidMade) st2.bidsMade++; }
-      }
     } catch (e) {
       realLog('ошибка хода:', e.message);
       break;
@@ -168,6 +182,7 @@ function playGame(seats) {
 
   console.log = realLog;
 
+  if (!process.env.ONE_ROUND && s.status !== "finished") throw Error("unfinished");
   const winner = s.players.reduce((a, b) => (b.score > a.score ? b : a));
   s.players.forEach((p, i) => {
     const name = seats[i];
@@ -208,3 +223,5 @@ for (const [name, st] of Object.entries(stats)) {
     String(st.bonuses).padStart(7)
   );
 }
+
+console.log(JSON.stringify(stats.sim));
