@@ -8,7 +8,7 @@
  * Никакие данные о реальных руках соперников не используются:
  * невиданные карты = полная колода минус моя рука и сыгранные карты.
  */
-import { Card, GameState, PlayerState, Suit } from './types';
+import { Trick, Card, GameState, PlayerState, Suit } from './types';
 import { playCard, clearReplayEvents } from './game-engine';
 
 export type CardPolicy = (state: GameState, player: PlayerState) => Card | null;
@@ -132,38 +132,36 @@ export function buildSimState(
   };
 }
 
+// buildSimState и playAsBidder начинают с пустого журнала.
+// После смены раздачи в нём остаётся и последняя взятка.
+export function simulationPoints(initial: Trick[], logs: GameState['logs'], id: string): number {
+  const points = (t: Trick) => (t.winnerId === id ? t.points : 0)
+    + (t.marriageBonusOwnerId === id ? t.marriagePoints || 0 : 0);
+  let total = initial.reduce((sum, t) => sum + points(t), 0);
+  for (const entry of logs) {
+    if (entry.action === 'FINISH_TRICK') total += points((entry.data as { trick: Trick }).trick);
+  }
+  return total;
+}
+
 function playOutRound(
   sim: GameState,
   policy: CardPolicy,
+  initial: Trick[],
   viewerId: string,
   beforeCard: BeforeCardHook
 ): { state: GameState; myPoints: number } {
   let current = sim;
   let guard = 0;
-  let myPoints = 0;
-
-  // Очки нужно копить по ходу: после 8-й взятки движок сразу начинает
-  // новый раунд и очищает tricks — читать их из итогового state нельзя.
-  for (const t of current.tricks) {
-    if (t.winnerId === viewerId) myPoints += t.points || 0;
-    if (t.marriageBonusOwnerId === viewerId) myPoints += t.marriagePoints || 0;
-  }
-
   while (current.phase === 'trick_playing' && guard++ < 32) {
     const player = current.players[current.currentPlayerIndex];
     // Политика может объявить брак перед ходом (ход от этого не заканчивается).
     current = beforeCard(current, player);
     const card = policy(current, player);
     if (!card) break;
-    const before = current.tricks.length;
     current = playCard(current, player.id, card);
-    if (current.tricks.length > before) {
-      const t = current.tricks[current.tricks.length - 1];
-      if (t.winnerId === viewerId) myPoints += t.points || 0;
-      if (t.marriageBonusOwnerId === viewerId) myPoints += t.marriagePoints || 0;
-    }
   }
-  return { state: current, myPoints };
+  return { state: current, myPoints: simulationPoints(initial, current.logs, viewerId) };
 }
 
 /**
@@ -196,7 +194,7 @@ export function evaluateCardWithSamples(
       );
       try {
         let next = playCard(sim, viewerId, card);
-        const played = playOutRound(next, policy, viewerId, beforeCard);
+        const played = playOutRound(next, policy, state.tricks, viewerId, beforeCard);
         next = played.state;
         const mineAfter = next.players.find((p) => p.id === viewerId)?.score ?? before;
         let opponentDelta = 0;
