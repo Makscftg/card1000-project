@@ -43,7 +43,8 @@ function playAsBidder(
   bid: number,
   discard: (hand: Card[]) => Card[],
   policy: CardPolicy,
-  rng: () => number
+  rng: () => number,
+  sample: number
 ): number {
   const pool = shuffle(unseenCards(state, me.id), rng);
   const talon = pool.slice(0, 3);
@@ -73,7 +74,7 @@ function playAsBidder(
 
   const base: GameState = {
     ...state,
-    id: `bid_sim_${Math.random().toString(36).slice(2, 8)}`,
+    id: `bid_sim_${sample}`,
     phase: 'trick_playing' as any,
     players: state.players.map((p) =>
       p.id === me.id
@@ -120,15 +121,20 @@ export function estimateBidMakeChance(
 ): number {
   const samples = Math.max(1, options.samples ?? 24);
   const rng = options.rng ?? bidRandom;
+  const realRandom = Math.random;
   const realLog = console.log;
   console.log = () => {};
   let made = 0;
   try {
+    // Synchronous rollouts: isolate the engine’s automatic next-round shuffle.
+    let seed = 1;
+    Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
     for (let i = 0; i < samples; i++) {
-      const points = playAsBidder(state, me, bid, discard, options.policy, rng);
+      const points = playAsBidder(state, me, bid, discard, options.policy, rng, i);
       if (points >= bid) made++;
     }
   } finally {
+    Math.random = realRandom;
     console.log = realLog;
   }
   return made / samples;
