@@ -22,6 +22,7 @@ const MODE = process.env.MODE || 'sim-vs-heuristic';
 const SEED = Number(process.env.SEED || 1);
 
 // Детерминированный ГПСЧ, чтобы прогоны были воспроизводимы.
+const audit = { finished: 0, guard: 0, barrel: 0, dealer100: 0, delta: 0 };
 let seed = SEED >>> 0;
 function rng() {
   seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -152,11 +153,20 @@ function playGame(seats) {
         if (!card) break;
         const bidder = seats[s.players.findIndex(p => p.id === s.bidderId)];
         const round = s.roundNumber;
+        const before = { ...s, players: s.players.map(p => ({ ...p })) };
+        const i = seats.indexOf("sim");
         s = E.playCard(s, s.players[s.currentPlayerIndex].id, card);
-        if (s.roundNumber !== round || s.status === 'finished') {
+        if (s.roundNumber !== round || s.status === "finished") {
           const result = s.logs.findLast(l => l.action === 'SCORE_ROUND');
-          stats[bidder].bids++;
-          if (result.data.bidMade) stats[bidder].bidsMade++;
+          if (bidder && stats[bidder]) {
+            stats[bidder].bids++;
+            if (result?.data?.bidMade) stats[bidder].bidsMade++;
+          }
+          if (before.players[i]?.isOnBarrel) {
+            audit.barrel++;
+            audit.delta += s.players[i].score - before.players[i].score;
+            if (before.dealerIndex === i && before.bid === 100 && before.bidderId === before.players[i].id) audit.dealer100++;
+          }
         }
         // Бонус брака считаем один раз на взятку.
         const lastTrick = s.tricks && s.tricks[s.tricks.length - 1];
@@ -182,7 +192,12 @@ function playGame(seats) {
 
   console.log = realLog;
 
-  if (!process.env.ONE_ROUND && s.status !== "finished") throw Error("unfinished");
+  if (s.status === "finished") audit.finished++;
+  else if (!process.env.ONE_ROUND) {
+    if (guard <= 20000) throw new Error(`Unexpected stop: ${s.phase}`);
+    audit.guard++;
+    return;
+  }
   const winner = s.players.reduce((a, b) => (b.score > a.score ? b : a));
   s.players.forEach((p, i) => {
     const name = seats[i];
@@ -225,3 +240,4 @@ for (const [name, st] of Object.entries(stats)) {
 }
 
 console.log(JSON.stringify(stats.sim));
+console.log(JSON.stringify(audit));
