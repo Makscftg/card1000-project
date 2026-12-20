@@ -7,7 +7,7 @@
 import { Card, GameState, PlayerState } from './types';
 import { getValidCards } from './trick';
 import { playCard, clearReplayEvents } from './game-engine';
-import { unseenCards, buildSimState, CardPolicy } from './simulation';
+import { simulationPoints, unseenCards, buildSimState, CardPolicy } from './simulation';
 
 export interface BidSimOptions {
   samples?: number;
@@ -93,20 +93,14 @@ function playAsBidder(
 
   let current = base;
   let guard = 0;
-  let myPoints = 0;
   while (current.phase === 'trick_playing' && guard++ < 40) {
     const player = current.players[current.currentPlayerIndex];
     const card = policy(current, player);
     if (!card) break;
-    const before = current.tricks.length;
     current = playCard(current, player.id, card);
-    if (current.tricks.length > before) {
-      const trick = current.tricks[current.tricks.length - 1];
-      if (trick.winnerId === me.id) myPoints += trick.points;
-    }
   }
   clearReplayEvents(current.id);
-  return myPoints;
+  return simulationPoints([], current.logs, me.id);
 }
 
 /**
